@@ -180,6 +180,37 @@ export function drawPrint(spec: PrintSpec, clothW: number, clothH: number): HTML
 				ctx.fillStyle = `rgba(255,255,255,${0.02 + hash01(i * 7) * 0.05})`;
 				ctx.fillRect(x, hash01(i * 11) * H, 1 + hash01(i * 5) * 2, 40 + hash01(i * 13) * 260);
 			}
+			// whiskers: pale creases fanning out sideways where the denim was folded and worn
+			ctx.lineCap = "round";
+			for (let i = 0; i < 10; i++) {
+				const dir = i % 2 ? 1 : -1;
+				const x0 = W * (0.5 + dir * (0.03 + hash01(i * 23) * 0.1));
+				const y0 = H * (0.28 + hash01(i * 19) * 0.36);
+				const len = W * (0.14 + hash01(i * 29) * 0.18);
+				const x1 = x0 + dir * len,
+					y1 = y0 + H * (hash01(i * 41) - 0.35) * 0.06;
+				const g2 = ctx.createLinearGradient(x0, y0, x1, y1);
+				g2.addColorStop(0, "rgba(235,242,255,0)");
+				g2.addColorStop(0.3, `rgba(235,242,255,${0.1 + hash01(i * 31) * 0.08})`);
+				g2.addColorStop(1, "rgba(235,242,255,0)");
+				ctx.strokeStyle = g2;
+				ctx.lineWidth = H * (0.005 + hash01(i * 37) * 0.007);
+				ctx.beginPath();
+				ctx.moveTo(x0, y0);
+				ctx.quadraticCurveTo((x0 + x1) / 2, y0 - H * 0.015, x1, y1);
+				ctx.stroke();
+			}
+			ctx.lineCap = "butt";
+			// the edges fade paler where they rubbed
+			for (const [x, y, w, h] of [
+				[0, 0, W, H * 0.03],
+				[0, H * 0.97, W, H * 0.03],
+				[0, 0, W * 0.02, H],
+				[W * 0.98, 0, W * 0.02, H],
+			]) {
+				ctx.fillStyle = "rgba(255,255,255,0.07)";
+				ctx.fillRect(x, y, w, h);
+			}
 		} else if (p.kind === "ruled") {
 			ctx.strokeStyle = p.color;
 			ctx.lineWidth = Math.max(1, ppm * 0.002);
@@ -202,11 +233,42 @@ export function drawPrint(spec: PrintSpec, clothW: number, clothH: number): HTML
 
 	if (spec.trim) {
 		const h = 0.05 * ppm;
+		const top = H - h;
 		ctx.fillStyle = spec.trim;
-		ctx.fillRect(0, H - h, W, h);
-		// tassels
-		ctx.fillStyle = "rgba(0,0,0,0.35)";
-		for (let x = 0; x < W; x += h * 0.35) ctx.fillRect(x, H - h * 0.8, h * 0.1, h * 0.8);
+		ctx.fillRect(0, top, W, h);
+		// a plush band: its pile catches the light along the top and falls into shade below
+		const pile = ctx.createLinearGradient(0, top, 0, H);
+		pile.addColorStop(0, "rgba(255,255,255,0.18)");
+		pile.addColorStop(0.22, "rgba(255,255,255,0)");
+		pile.addColorStop(1, "rgba(0,0,0,0.28)");
+		ctx.fillStyle = pile;
+		ctx.fillRect(0, top, W, h);
+		// a braided cord along the seam, its twists catching the light
+		ctx.fillStyle = "rgba(0,0,0,0.3)";
+		ctx.fillRect(0, top - h * 0.05, W, h * 0.14);
+		ctx.fillStyle = "rgba(255,236,190,0.32)";
+		const step = h * 0.16;
+		for (let x = 0; x < W; x += step) {
+			ctx.beginPath();
+			ctx.moveTo(x, top + h * 0.07);
+			ctx.lineTo(x + step * 0.45, top - h * 0.04);
+			ctx.lineTo(x + step * 0.75, top - h * 0.04);
+			ctx.lineTo(x + step * 0.3, top + h * 0.07);
+			ctx.fill();
+		}
+		// tassels: tapered, each shaded down one side
+		for (let x = h * 0.12; x < W; x += h * 0.35) {
+			const tw = h * 0.11;
+			ctx.fillStyle = "rgba(0,0,0,0.34)";
+			ctx.beginPath();
+			ctx.moveTo(x - tw * 0.5, top + h * 0.2);
+			ctx.lineTo(x + tw * 0.5, top + h * 0.2);
+			ctx.lineTo(x + tw * 0.25, H);
+			ctx.lineTo(x - tw * 0.25, H);
+			ctx.fill();
+			ctx.fillStyle = "rgba(255,255,255,0.08)";
+			ctx.fillRect(x - tw * 0.45, top + h * 0.22, tw * 0.25, h * 0.75);
+		}
 	}
 
 	if (spec.emblem) {
@@ -229,18 +291,45 @@ export function drawPrint(spec: PrintSpec, clothW: number, clothH: number): HTML
 			ctx.setLineDash([]);
 		}
 		if (e.guide) {
+			// two-tone tailor's chalk: dark dashes over a pale halo read on any colour of cloth
 			const outer = shapePolygon({ ...e.shape, r: e.shape.r * 1.13 }, aspect);
-			tracePoly(ctx, outer, W, H);
-			ctx.strokeStyle = "rgba(20,20,24,0.8)";
-			ctx.lineWidth = Math.max(2, ppm * 0.006);
+			const lw = Math.max(2, ppm * 0.006);
+			ctx.lineCap = "round";
+			ctx.lineJoin = "round";
 			ctx.setLineDash([ppm * 0.03, ppm * 0.022]);
+			tracePoly(ctx, outer, W, H);
+			ctx.strokeStyle = "rgba(250,248,240,0.72)";
+			ctx.lineWidth = lw * 2.4;
+			ctx.stroke();
+			ctx.strokeStyle = "rgba(20,20,24,0.85)";
+			ctx.lineWidth = lw;
 			ctx.stroke();
 			ctx.setLineDash([]);
-			// little scissors mark at the top of the guide
-			ctx.fillStyle = "rgba(20,20,24,0.85)";
+			ctx.lineCap = "butt";
+			ctx.lineJoin = "miter";
+			// chalk dust smudged along the line
+			ctx.fillStyle = "rgba(255,255,255,0.2)";
+			for (let i = 0, k = 0; i < outer.length; i++) {
+				const [u0, v0] = outer[i],
+					[u1, v1] = outer[(i + 1) % outer.length];
+				const len = Math.hypot((u1 - u0) * W, (v1 - v0) * H);
+				for (let d = 0; d < len; d += 7, k++) {
+					const t = d / len;
+					const x = (u0 + (u1 - u0) * t) * W + (hash01(k * 3) - 0.5) * lw * 4;
+					const y = (v0 + (v1 - v0) * t) * H + (hash01(k * 7) - 0.5) * lw * 4;
+					const sz = 1 + hash01(k * 11) * lw * 0.6;
+					ctx.fillRect(x, y, sz, sz);
+				}
+			}
+			// little scissors mark at the top of the guide, outlined in the same pale chalk
 			ctx.font = `${Math.round(r * 0.3)}px sans-serif`;
 			ctx.textAlign = "center";
-			ctx.fillText("✂", cx - r * 0.02, cy - r * 1.2 * (e.shape.kind === "heart" ? 1.0 : 1.18));
+			const sy = cy - r * 1.2 * (e.shape.kind === "heart" ? 1.0 : 1.18);
+			ctx.strokeStyle = "rgba(250,248,240,0.75)";
+			ctx.lineWidth = Math.max(2, r * 0.035);
+			ctx.strokeText("✂", cx - r * 0.02, sy);
+			ctx.fillStyle = "rgba(20,20,24,0.88)";
+			ctx.fillText("✂", cx - r * 0.02, sy);
 		}
 	}
 

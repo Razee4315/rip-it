@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LEVELS } from "../../game/levels";
 import { insidePolygon, shapePolygon } from "../gfx/prints";
-import { Cloth, DT, MAX_FAN } from "./Cloth";
+import { Cloth, DT, type Grab, MAX_FAN } from "./Cloth";
 import { FABRICS } from "./fabrics";
 import { type Mount, buildLayout } from "./layout";
 import { Wind } from "./wind";
@@ -81,6 +81,100 @@ function validate(c: Cloth) {
 			if (!Number.isFinite(c.pos[p * 3 + k])) errs.push(`particle ${p} position is not finite`);
 	}
 	return errs;
+}
+
+/** Material-space position (m) of every original point a rip or cut has split in two. */
+function crackPoints(c: Cloth) {
+	const copies = new Map<number, number>();
+	const pts: [number, number][] = [];
+	for (let p = 0; p < c.np; p++) {
+		if (!c.alive[p]) continue;
+		const o = c.origin[p];
+		const n = (copies.get(o) ?? 0) + 1;
+		copies.set(o, n);
+		if (n === 2) pts.push([c.uv[p * 2] * c.width, c.uv[p * 2 + 1] * c.height]);
+	}
+	return pts;
+}
+
+/** Principal direction of a point set (radians from the weft) and its RMS spread across it (m). */
+function principal(pts: [number, number][]) {
+	let mx = 0,
+		my = 0;
+	for (const [x, y] of pts) {
+		mx += x / pts.length;
+		my += y / pts.length;
+	}
+	let sxx = 0,
+		syy = 0,
+		sxy = 0;
+	for (const [x, y] of pts) {
+		sxx += (x - mx) * (x - mx);
+		syy += (y - my) * (y - my);
+		sxy += (x - mx) * (y - my);
+	}
+	const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+	const cs = Math.cos(ang),
+		sn = Math.sin(ang);
+	let across = 0;
+	for (const [x, y] of pts) across += (-(x - mx) * sn + (y - my) * cs) ** 2;
+	return { ang, across: Math.sqrt(across / pts.length) };
+}
+
+/** Degrees between a direction and the nearest thread of the weave (warp or weft). */
+function offGrain(ang: number) {
+	const q = Math.PI / 2;
+	const d = ((ang % q) + q) % q;
+	return (Math.min(d, q - d) * 180) / Math.PI;
+}
+
+/**
+ * A sheet clamped along its top with a short slit up from the middle of its hem, and a hand
+ * on each side of the slit ready to haul the two halves apart.
+ */
+function slitSheet(id: keyof typeof FABRICS) {
+	const c = make(FABRICS[id], 20, 16, { kind: "batten" }, 0.8, 0.64);
+	c.floorY = -5;
+	c.settle(0.4, null);
+	projectFlat(c);
+	c.beginStroke();
+	// up the middle column from below the hem (y 0.56 m = 640 px) to three cells above it,
+	// 1 mm to the right of the grid line so the blade never runs exactly along an edge
+	c.cutSegment(501, 700, 501, 520, 0.2);
+	c.endStroke();
+	const left = c.grab(-0.1, 0.6, 0, 0.05);
+	const right = c.grab(0.1, 0.6, 0, 0.05);
+	if (!left || !right) throw new Error("could not take hold of the sheet");
+	return { c, left, right };
+}
+
+/** Haul two hands 0.35 m apart over half a second, then hold; stop early when `done` says so. */
+function haul(c: Cloth, left: Grab, right: Grab, steps: number, done: () => boolean) {
+	for (let s = 0; s < steps; s++) {
+		const k = Math.min(1, s / 240);
+		left.tx = left.sx - 0.35 * k;
+		right.tx = right.sx + 0.35 * k;
+		if (s % 8 === 0) c.prepare(null);
+		c.substep();
+		if (s % 16 === 15 && done()) return;
+	}
+}
+
+/** The opening towel: hung from three pegs, grabbed in the middle and hauled right and down. */
+function towelPull(id: keyof typeof FABRICS, steps: number, done: (c: Cloth) => boolean) {
+	const c = make(FABRICS[id], 31, 21, { kind: "line", pegs: 3 }, 31 * 0.042, 21 * 0.042);
+	c.settle(1.1, null);
+	const p = 14 * 32 + 15;
+	const g = c.grab(c.pos[p * 3], c.pos[p * 3 + 1], c.pos[p * 3 + 2], 0.088);
+	if (!g) throw new Error("could not take hold of the towel");
+	for (let step = 0; step < steps; step++) {
+		g.tx = g.sx + Math.min(1, step / 360) * 0.8;
+		g.ty = g.sy - Math.min(1, step / 360) * 0.4;
+		if (step % 12 === 0) c.prepare(null);
+		c.substep();
+		if (step % 48 === 47 && done(c)) break;
+	}
+	return { c, g };
 }
 
 function run(c: Cloth, seconds: number, wind: Wind | null = null) {
@@ -336,10 +430,10 @@ describe("cloth behaviour", () => {
 			const calm = new Wind();
 			calm.set(0, 0, 0, 0, 0);
 			let peakSpeed = 0;
-			// Match idle gameplay: 24 fixed substeps per 30 Hz render frame.
+			// Match idle gameplay: 16 fixed substeps (DT = 1/480) per 30 Hz render frame.
 			for (let frame = 0; frame < 180; frame++) {
 				c.prepare(calm);
-				for (let step = 0; step < 24; step++) c.substep();
+				for (let step = 0; step < 16; step++) c.substep();
 				for (let p = 0; p < c.np; p++) {
 					peakSpeed = Math.max(
 						peakSpeed,
@@ -516,5 +610,206 @@ describe("cloth behaviour", () => {
 		expect(validate(c)).toEqual([]);
 		c.analyze();
 		expect(c.aliveArea).toBeLessThan(c.initialArea);
+	});
+
+	it.each(["cotton", "silk", "paper"] as const)(
+		"ripping %s into pieces loses no cloth at all",
+		(id) => {
+			const { c } = towelPull(id, 1440, (cl) => {
+				cl.analyze(cl.initialArea * 0.035);
+				return cl.pieces >= 2;
+			});
+			c.analyze(c.initialArea * 0.035);
+			expect(c.tearCount).toBeGreaterThan(0);
+			expect(c.pieces).toBeGreaterThanOrEqual(2);
+			// a rip only re-homes triangles: every square centimetre is still there
+			expect(c.aliveArea).toBeCloseTo(c.initialArea, 6);
+			expect(c.burntArea).toBe(0);
+			expect(validate(c)).toEqual([]);
+		},
+	);
+
+	it("splitting a pinned point keeps one pin, and the free half drops", () => {
+		const c = make(FABRICS.cotton, 12, 10, { kind: "batten" });
+		c.floorY = -5;
+		c.unpinAll();
+		// hang the sheet from the single middle point of its top edge
+		expect(c.togglePin(6)).toBeGreaterThan(0);
+		projectFlat(c);
+		c.beginStroke();
+		// straight up the middle column, through the pin (1 mm off the grid line: the blade
+		// snaps onto the column's points rather than running exactly along its edges)
+		expect(c.cutSegment(501, 560, 501, -40, 0.2)).toBeGreaterThan(8);
+		c.endStroke();
+		expect(validate(c)).toEqual([]);
+		let pinned = 0;
+		for (let p = 0; p < c.np; p++) if (c.alive[p] && c.pin[p]) pinned++;
+		expect(pinned).toBe(1);
+		run(c, 0.6);
+		c.analyze();
+		expect(c.pieces).toBe(2);
+		expect(c.aliveArea).toBeCloseTo(c.initialArea, 6);
+		// one half still hangs from the pin; the other is falling, not held by a ghost copy of it
+		expect(c.hangingArea).toBeGreaterThan(c.initialArea * 0.35);
+		expect(c.hangingArea).toBeLessThan(c.initialArea * 0.65);
+		let lowest = 9;
+		for (let p = 0; p < c.np; p++) if (c.alive[p]) lowest = Math.min(lowest, c.pos[p * 3 + 1]);
+		expect(lowest).toBeLessThan(0.7 - 0.5);
+		expect(validate(c)).toEqual([]);
+	});
+
+	it.each(["cotton", "linen", "paper"] as const)("%s rips along a straight line", (id) => {
+		const { c, left, right } = slitSheet(id);
+		haul(c, left, right, 900, () => c.tearCount >= 6);
+		expect(c.tearCount).toBeGreaterThanOrEqual(4);
+		expect(validate(c)).toEqual([]);
+		// the slit and the rip it started: woven cloth follows its threads, paper runs true
+		const pts = crackPoints(c);
+		expect(pts.length).toBeGreaterThanOrEqual(6);
+		const { ang, across } = principal(pts);
+		expect(offGrain(ang)).toBeLessThan(15);
+		if (id === "paper") expect(across).toBeLessThan(0.4 * c.spacing);
+	});
+
+	it("a grip below a notch never closes on the cloth above it, and denim rips from the notch", () => {
+		const c = make(FABRICS.denim, 20, 16, { kind: "batten" }, 0.8, 0.64);
+		c.floorY = -5;
+		c.settle(0.4, null);
+		projectFlat(c);
+		c.beginStroke();
+		// a notch in from the left hem at y = 0.9 m, ending at x = -0.2 m
+		c.cutSegment(60, 300, 300, 300, 0.2);
+		c.endStroke();
+		// 4 cm under the notch, with a reach that would cross it if the grip ignored the cut
+		const g = c.grab(-0.3, 0.9 - 0.04, 0, 0.084);
+		expect(g).not.toBeNull();
+		if (!g) return;
+		// The cloth above the notch: flood the triangles out from the top-left corner without
+		// crossing a cut edge or leaving the strip u < 0.2 (x < -0.24 m), which the notch spans
+		// completely, so the flood cannot get round its tip to the cloth below.
+		const centroidU = (t: number) =>
+			(c.uv[c.tri[t * 3] * 2] + c.uv[c.tri[t * 3 + 1] * 2] + c.uv[c.tri[t * 3 + 2] * 2]) / 3;
+		const aboveTri = new Uint8Array(c.nt);
+		const stack = [c.fan[0]];
+		aboveTri[stack[0]] = 1;
+		while (stack.length) {
+			const t = stack.pop() as number;
+			for (let k = 0; k < 3; k++) {
+				const e = c.triE[t * 3 + k];
+				if (e < 0 || !c.eAlive[e] || c.eCut[e]) continue;
+				const o = c.eT0[e] === t ? c.eT1[e] : c.eT0[e];
+				if (o < 0 || aboveTri[o] || !c.triAlive[o] || centroidU(o) >= 0.2) continue;
+				aboveTri[o] = 1;
+				stack.push(o);
+			}
+		}
+		let above = 0;
+		for (let k = 0; k < g.n; k++) {
+			const p = g.idx[k];
+			for (let m = 0; m < c.fanN[p]; m++) if (aboveTri[c.fan[p * MAX_FAN + m]]) above++;
+		}
+		expect(g.n).toBeGreaterThan(3);
+		expect(above).toBe(0);
+		// one smooth pull straight down
+		const y0 = g.ty;
+		for (let s = 0; s < 600; s++) {
+			g.ty = y0 - Math.min(1, s / 240) * 0.8;
+			if (s % 8 === 0) c.prepare(null);
+			c.substep();
+		}
+		expect(c.tearCount).toBeGreaterThan(2);
+		expect(validate(c)).toEqual([]);
+	});
+
+	it("a rip unzips progressively under the hand and stops when the hand lets go", () => {
+		const c = make(FABRICS.cotton, 31, 21, { kind: "line", pegs: 3 }, 31 * 0.042, 21 * 0.042);
+		c.settle(1.1, null);
+		const p = 14 * 32 + 15;
+		const g = c.grab(c.pos[p * 3], c.pos[p * 3 + 1], c.pos[p * 3 + 2], 0.088);
+		expect(g).not.toBeNull();
+		if (!g) return;
+		// 30 Hz frames of 16 substeps
+		const perFrame: number[] = [];
+		let step = 0;
+		for (let frame = 0; frame < 90 && c.tearCount < 8; frame++) {
+			const before = c.tearCount;
+			c.prepare(null);
+			for (let s = 0; s < 16; s++, step++) {
+				g.tx = g.sx + Math.min(1, step / 360) * 0.8;
+				g.ty = g.sy - Math.min(1, step / 360) * 0.4;
+				c.substep();
+			}
+			perFrame.push(c.tearCount - before);
+		}
+		expect(c.tearCount).toBeGreaterThan(0);
+		// never the whole width at once: any three frames open far less than a full row
+		for (let i = 0; i + 3 <= perFrame.length; i++)
+			expect(perFrame[i] + perFrame[i + 1] + perFrame[i + 2]).toBeLessThan(c.cols);
+		// let go mid-rip: nothing else may give
+		c.release(g);
+		const atRelease = c.tearCount;
+		for (let frame = 0; frame < 30; frame++) {
+			c.prepare(null);
+			for (let s = 0; s < 16; s++) c.substep();
+		}
+		expect(c.tearCount).toBe(atRelease);
+		expect(validate(c)).toEqual([]);
+	});
+
+	it("a steady breeze along x streams a flag out from its pole", () => {
+		const fly = (wind: Wind | null) => {
+			const c = make(FABRICS.silk, 20, 14, { kind: "pole" }, 0.8, 0.56);
+			c.floorY = -5;
+			run(c, 1.5, wind);
+			expect(c.tearCount).toBe(0);
+			expect(validate(c)).toEqual([]);
+			// mean position of the fly (the free edge, far from the pole)
+			let x = 0,
+				y = 0;
+			for (let j = 0; j <= 14; j++) {
+				const p = j * 21 + 20;
+				x += c.pos[p * 3] / 15;
+				y += c.pos[p * 3 + 1] / 15;
+			}
+			return { x, y };
+		};
+		const breeze = new Wind();
+		breeze.set(7, 0, 0, 0, 0);
+		const still = fly(null);
+		const windy = fly(breeze);
+		const pole = -0.4;
+		expect(windy.x - pole).toBeGreaterThan(0.6 * 0.8);
+		expect(windy.y).toBeGreaterThan(still.y - 0.02);
+	});
+
+	it("a settled cloth stays calm in still air with live physics running", () => {
+		const c = make(FABRICS.cotton, 23, 30, { kind: "line", pegs: 3 }, 0.966, 1.26);
+		c.floorY = -1;
+		c.settle(1.6, null);
+		const rest = c.pos.slice(0, c.np * 3);
+		let peakSpeed = 0;
+		for (let frame = 0; frame < 90; frame++) {
+			c.prepare(null);
+			for (let s = 0; s < 16; s++) c.substep();
+			for (let p = 0; p < c.np; p++)
+				peakSpeed = Math.max(
+					peakSpeed,
+					Math.hypot(c.vel[p * 3], c.vel[p * 3 + 1], c.vel[p * 3 + 2]),
+				);
+		}
+		let drift = 0;
+		for (let p = 0; p < c.np; p++)
+			drift = Math.max(
+				drift,
+				Math.hypot(
+					c.pos[p * 3] - rest[p * 3],
+					c.pos[p * 3 + 1] - rest[p * 3 + 1],
+					c.pos[p * 3 + 2] - rest[p * 3 + 2],
+				),
+			);
+		expect(peakSpeed).toBeLessThan(0.1);
+		expect(drift).toBeLessThan(0.02);
+		expect(c.tearCount).toBe(0);
+		expect(validate(c)).toEqual([]);
 	});
 });

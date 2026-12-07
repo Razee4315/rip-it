@@ -26,8 +26,8 @@ float fbm(vec2 p) {
 	}
 	return s;
 }
-// value noise that repeats every "per" cells, for tiling textures
-float tnoise(vec2 p, float per) {
+// value noise that repeats every "per" cells on each axis (per must be whole numbers)
+float tnoise2(vec2 p, vec2 per) {
 	vec2 i = floor(p), f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
 	vec2 i1 = mod(i + 1.0, per);
@@ -35,23 +35,51 @@ float tnoise(vec2 p, float per) {
 	return mix(mix(hash21(i), hash21(vec2(i1.x, i.y)), f.x),
 	           mix(hash21(vec2(i.x, i1.y)), hash21(i1), f.x), f.y);
 }
+float tnoise(vec2 p, float per) {
+	return tnoise2(p, vec2(per));
+}
 `;
 
-/** Shadow-map lookup with a small rotated PCF kernel. Expects uShadow / uShadowTexel. */
+/**
+ * Shadow-map lookups. Every tap is a 2×2 hardware compare; the taps lie on a Vogel (golden
+ * angle) disk rotated per pixel by interleaved gradient noise, so a handful of taps gives a
+ * smooth penumbra with no ghost rings or stair steps. Expects uShadow / uShadowTexel /
+ * uShadowTaps (4 · 6 · 8 by quality).
+ */
 export const SHADOW = `
 uniform highp sampler2DShadow uShadow;
 uniform float uShadowTexel;
+uniform int uShadowTaps;
+// rotation by the golden angle (2.39996 rad)
+const mat2 GOLDEN = mat2(-0.7373688, 0.6754903, -0.6754903, -0.7373688);
+float shadowIgn(vec2 p) {
+	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+vec2 shadowSpin() {
+	float a = shadowIgn(gl_FragCoord.xy) * 6.2831853;
+	return vec2(cos(a), sin(a));
+}
+bool shadowProj(vec4 sc, out vec3 p) {
+	p = sc.xyz / sc.w * 0.5 + 0.5;
+	return p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0 && p.z <= 1.0;
+}
+float shadowPCF(vec3 p, float rTexels, vec2 dir) {
+	int n = clamp(uShadowTaps, 1, 8);
+	float inv = 1.0 / float(n);
+	float r = rTexels * uShadowTexel;
+	float sum = 0.0;
+	for (int i = 0; i < 8; i++) {
+		if (i >= n) break;
+		sum += textureLod(uShadow, vec3(p.xy + dir * (sqrt((float(i) + 0.5) * inv) * r), p.z), 0.0);
+		dir = GOLDEN * dir;
+	}
+	return sum * inv;
+}
 float shadowAt(vec4 sc, float radius, float bias) {
-	vec3 p = sc.xyz / sc.w * 0.5 + 0.5;
-	if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
+	vec3 p;
+	if (!shadowProj(sc, p)) return 1.0;
 	p.z -= bias;
-	float r = radius * uShadowTexel;
-	float s = texture(uShadow, p);
-	s += texture(uShadow, p + vec3( r * 0.94,  r * 0.34, 0.0));
-	s += texture(uShadow, p + vec3(-r * 0.34,  r * 0.94, 0.0));
-	s += texture(uShadow, p + vec3(-r * 0.94, -r * 0.34, 0.0));
-	s += texture(uShadow, p + vec3( r * 0.34, -r * 0.94, 0.0));
-	return s * 0.2;
+	return shadowPCF(p, radius, shadowSpin());
 }
 `;
 
@@ -84,5 +112,55 @@ vec3 fireLight(vec3 P, vec3 N) {
 	float d2 = dot(d, d);
 	float nl = dot(N, d) * inversesqrt(d2 + 1e-5);
 	return uFireCol.rgb * uFireCol.a * (0.35 + 0.65 * clamp(nl, 0.0, 1.0)) / (1.0 + d2 * 5.0);
+}
+// Analytic room reflection: the sky/ground gradient blurred by roughness, plus the key and
+// the back light seen as soft area lights (softbox, window, follow-spot) in the reflection.
+vec3 envRefl(vec3 R, float rough, vec3 L) {
+	float r2 = rough * rough;
+	vec3 c = mix(uGround, uSky, smoothstep(-0.45 - r2, 0.6 + r2 * 0.5, R.y)) * 1.25;
+	float e = exp2(mix(8.0, 1.0, rough));
+	float k = (e + 2.0) * 0.0398;
+	c += uLightCol * (pow(max(dot(R, L), 0.0), e) * k * 0.35);
+	c += uRimCol * (pow(max(dot(R, uRimDir), 0.0), e) * k * 0.3);
+	return c;
+}
+`;
+
+/** Microfacet and cloth BRDF pieces shared by the cloth and prop shaders. */
+export const BRDF = `
+const float PI = 3.14159265;
+float D_GGX(float ndh, float a) {
+	float a2 = a * a;
+	float d = ndh * ndh * (a2 - 1.0) + 1.0;
+	return a2 / (PI * d * d);
+}
+// Hammon's fit of height-correlated Smith visibility
+float V_Smith(float ndv, float ndl, float a) {
+	return 0.5 / max(mix(2.0 * ndl * ndv, ndl + ndv, a), 1e-4);
+}
+// Estevez & Kulla "Charlie" sheen distribution (sin² floor keeps fp16 GPUs safe)
+float D_Charlie(float rough, float ndh) {
+	float invR = 1.0 / max(rough, 0.07);
+	float sin2h = max(1.0 - ndh * ndh, 0.0078125);
+	return (2.0 + invR) * pow(sin2h, invR * 0.5) / (2.0 * PI);
+}
+// Neubelt & Pettineo cloth visibility
+float V_Neubelt(float ndv, float ndl) {
+	return 1.0 / max(4.0 * (ndl + ndv - ndl * ndv), 1e-4);
+}
+// directional albedo of the sheen lobe, used to take its energy out of the diffuse
+float E_Sheen(float ndv, float rough) {
+	float c = 1.0 - ndv;
+	return clamp((0.15 + 0.55 * rough) * c * c + 0.12 * rough, 0.0, 0.95);
+}
+vec3 fresnelRough(float ndv, vec3 F0, float rough) {
+	return F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(max(1.0 - ndv, 0.0), 5.0);
+}
+// Jimenez et al. multi-bounce occlusion: bright, saturated surfaces keep their colour in creases
+vec3 multiBounce(float ao, vec3 albedo) {
+	vec3 a = 2.0404 * albedo - 0.3324;
+	vec3 b = -4.7951 * albedo + 0.6417;
+	vec3 c = 2.7552 * albedo + 0.6903;
+	return max(vec3(ao), ((ao * a + b) * ao + c) * ao);
 }
 `;

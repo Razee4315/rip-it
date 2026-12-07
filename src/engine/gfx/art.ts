@@ -12,14 +12,19 @@ function ridge(x: number, seed: number, rough: number) {
 	);
 }
 
+/** Texture width. The painting is composed on a 720-wide board and scaled up to this. */
+const RES = 1024;
+
 export function paintArt(kind: ArtKind, aspect: number): HTMLCanvasElement {
 	const W = 720,
 		H = Math.round(720 / aspect);
+	const k = RES / W;
 	const cv = document.createElement("canvas");
-	cv.width = W;
-	cv.height = H;
+	cv.width = RES;
+	cv.height = Math.round(H * k);
 	const c = cv.getContext("2d");
 	if (!c) return cv;
+	c.setTransform(k, 0, 0, k, 0, 0);
 
 	if (kind === "sunset") {
 		const hz = H * 0.62;
@@ -261,10 +266,56 @@ export function paintArt(kind: ArtKind, aspect: number): HTMLCanvasElement {
 			c.fill();
 		}
 	}
+	brushwork(c, cv, kind);
+	c.setTransform(k, 0, 0, k, 0, 0);
 	// canvas tooth and a hint of varnish
 	for (let i = 0; i < 2600; i++) {
 		c.fillStyle = `rgba(${hash01(i) > 0.5 ? 255 : 0},${hash01(i) > 0.5 ? 255 : 0},${hash01(i) > 0.5 ? 255 : 0},0.035)`;
 		c.fillRect(hash01(i * 3) * W, hash01(i * 7) * H, 2, 2);
 	}
 	return cv;
+}
+
+/**
+ * Oil-paint brushwork over the finished picture: thousands of short strokes, each picking up
+ * the colour beneath it, laid along a flowing direction field. The strokes' light and dark
+ * edges are what the art shader reads as impasto relief.
+ */
+function brushwork(c: CanvasRenderingContext2D, cv: HTMLCanvasElement, kind: ArtKind) {
+	const W = cv.width,
+		H = cv.height;
+	c.setTransform(1, 0, 0, 1, 0, 0);
+	let px: Uint8ClampedArray;
+	try {
+		px = c.getImageData(0, 0, W, H).data;
+	} catch {
+		return;
+	}
+	c.lineCap = "round";
+	const n = Math.round((W * H) / 110);
+	for (let i = 0; i < n; i++) {
+		const x = hash01(i * 3 + 17) * W,
+			y = hash01(i * 7 + 29) * H;
+		const o = ((y | 0) * W + (x | 0)) * 4;
+		// the flow: swirling skies at night, level strokes at sunset, curling with the wave
+		const u = x / W,
+			v = y / H;
+		let a: number;
+		if (kind === "night") a = Math.sin(u * 8 + v * 4.3) * 2.2 + Math.cos(v * 12 - u * 3) * 1.4;
+		else if (kind === "sunset") a = Math.sin(u * 5 + v * 9) * 0.35;
+		else a = Math.sin(u * 6.5 - v * 3) * 1.6 + v * 1.2;
+		const len = (5 + hash01(i * 11) * 12) * (W / 1024);
+		const jit = 0.9 + hash01(i * 13) * 0.2;
+		const r = Math.min(255, px[o] * jit) | 0,
+			g = Math.min(255, px[o + 1] * jit) | 0,
+			b = Math.min(255, px[o + 2] * jit) | 0;
+		c.strokeStyle = `rgba(${r},${g},${b},${0.35 + hash01(i * 17) * 0.3})`;
+		c.lineWidth = (1.5 + hash01(i * 19) * 3) * (W / 1024);
+		const dx = Math.cos(a) * len * 0.5,
+			dy = Math.sin(a) * len * 0.5;
+		c.beginPath();
+		c.moveTo(x - dx, y - dy);
+		c.lineTo(x + dx, y + dy);
+		c.stroke();
+	}
 }

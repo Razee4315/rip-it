@@ -46,6 +46,11 @@ export function buildLayout(
 		positions[p + 1] = y;
 		positions[p + 2] = zz;
 	};
+	// A perfectly flat sheet has no preferred way to buckle, so it hangs in unnaturally
+	// symmetric folds. A sub-2 mm ripple (fading in over the first rows so the held edge stays
+	// on its line) tells the solver which way each fold leans.
+	const ripple = (i: number, j: number) =>
+		0.0018 * Math.sin(i * 0.8 + j * 0.3) * Math.min(1, j / 3);
 	const pinAt = (i: number, j: number, hw = true) => {
 		const p = j * nx + i;
 		if (!pins[p]) {
@@ -78,9 +83,13 @@ export function buildLayout(
 				if (mount.kind === "rod") {
 					set(i, j, x, topY - fall, z + amp * wave * dir);
 				} else {
-					// swag: slack hangs down between the holds rather than pleating
+					// swag: slack hangs down between the holds rather than pleating. The forward
+					// bulge eases in over three rows; a step straight from the held row to the next
+					// would start the cloth with a kink that snaps flat on the first substep.
 					const sag = amp * wave * 0.9;
-					set(i, j, x, topY - fall - sag, z + amp * wave * 0.25 * (j === 0 ? 0 : 1));
+					const bulge = amp * wave * 0.25 * Math.min(1, j / 3);
+					const rip = mount.kind === "line" ? ripple(i, j) : 0;
+					set(i, j, x, topY - fall - sag, z + bulge + rip);
 				}
 			}
 		}
@@ -106,7 +115,8 @@ export function buildLayout(
 		}
 	} else if (mount.kind === "batten") {
 		for (let j = 0; j < ny; j++)
-			for (let i = 0; i < nx; i++) set(i, j, cx - width / 2 + i * sx, topY - j * sy, z);
+			for (let i = 0; i < nx; i++)
+				set(i, j, cx - width / 2 + i * sx, topY - j * sy, z + ripple(i, j));
 		for (let i = 0; i < nx; i++) pinAt(i, 0, i % 4 === 0 || i === cols);
 	} else {
 		// drape: start as a gently tilted sheet floating above its resting place

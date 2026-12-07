@@ -1,13 +1,30 @@
-import { LEVELS } from "@/game/levels";
+import { LEVELS, levelById } from "@/game/levels";
 import { DEFAULT_SANDBOX, sandboxLevel, titleLevel } from "@/game/sandbox";
+import type { HudState, LevelResult } from "@/game/types";
+import type { ReticleState } from "@/ui/Reticle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Game } from "./Game";
-import { Cloth, EV_CUT, EV_STRIDE, EV_TEAR } from "./cloth/Cloth";
+import { Cloth, DT, EV_CUT, EV_STRIDE, EV_TEAR } from "./cloth/Cloth";
 import { FABRICS } from "./cloth/fabrics";
 import { buildLayout } from "./cloth/layout";
 import { P_CONFETTI, P_FIBER, P_SPARK } from "./gfx/particles";
 
-vi.mock("./audio/audio", () => ({ audio: new Proxy({}, { get: () => vi.fn() }) }));
+const audioMocks = new Map<string | symbol, ReturnType<typeof vi.fn>>();
+vi.mock("./audio/audio", () => ({
+	audio: new Proxy(
+		{},
+		{
+			get: (_, prop) => {
+				let fn = audioMocks.get(prop);
+				if (!fn) {
+					fn = vi.fn();
+					audioMocks.set(prop, fn);
+				}
+				return fn;
+			},
+		},
+	),
+}));
 vi.mock("./gfx/prints", async (original) => ({
 	...(await original<typeof import("./gfx/prints")>()),
 	drawPrint: () => null,
@@ -17,6 +34,9 @@ vi.mock("./gfx/Renderer", () => ({
 	Renderer: class {
 		vp = new Float32Array(16);
 		invVp = new Float32Array(16);
+		props: unknown[] = [];
+		dynamicProps: unknown[] = [];
+		recommendedTier = () => "medium" as const;
 		resize = vi.fn();
 		setCamera = vi.fn();
 		setQuality = vi.fn();
@@ -26,6 +46,8 @@ vi.mock("./gfx/Renderer", () => ({
 		render = vi.fn();
 	},
 }));
+
+import { audio } from "./audio/audio";
 
 class Canvas extends EventTarget {
 	getBoundingClientRect() {
@@ -39,6 +61,7 @@ describe("game controls", () => {
 	let canvas: Canvas;
 	let tick: FrameRequestCallback;
 	beforeEach(() => {
+		for (const fn of audioMocks.values()) fn.mockClear();
 		vi.stubGlobal("window", Object.assign(new EventTarget(), { devicePixelRatio: 1 }));
 		vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
 		vi.stubGlobal("cancelAnimationFrame", vi.fn());
@@ -70,14 +93,15 @@ describe("game controls", () => {
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 	});
-	const pointer = (canvas: Canvas, type: string) =>
-		canvas.dispatchEvent(
+	const pointer = (target: Canvas, type: string, extra: Record<string, unknown> = {}) =>
+		target.dispatchEvent(
 			Object.assign(new Event(type), {
 				pointerId: 1,
 				pointerType: "touch",
 				clientX: 200,
 				clientY: 200,
 				button: 0,
+				...extra,
 			}),
 		);
 
@@ -143,8 +167,42 @@ describe("game controls", () => {
 				),
 			);
 		}
-		// 1000 px/s crosses the 520 px/s threshold after one filtered sample.
-		expect(cut).toHaveBeenCalledTimes(4);
+		// 1000 px/s crosses the 520 px/s threshold on the first sample (no zero-averaging) and never double-cuts.
+		expect(cut).toHaveBeenCalledTimes(5);
+	});
+
+	it("shows a helpful hint when dragging the blade too slowly to bite", () => {
+		const hint = vi.fn();
+		game.cb.onHint = hint;
+		game.setTool("blade");
+		vi.spyOn(performance, "now").mockReturnValue(5000);
+		canvas.dispatchEvent(
+			Object.assign(Object.defineProperty(new Event("pointerdown"), "timeStamp", { value: 0 }), {
+				pointerId: 1,
+				pointerType: "mouse",
+				clientX: 100,
+				clientY: 200,
+				button: 0,
+			}),
+		);
+		canvas.dispatchEvent(
+			Object.assign(Object.defineProperty(new Event("pointermove"), "timeStamp", { value: 1000 }), {
+				pointerId: 1,
+				pointerType: "mouse",
+				clientX: 190,
+				clientY: 200,
+			}),
+		);
+		canvas.dispatchEvent(
+			Object.assign(Object.defineProperty(new Event("pointerup"), "timeStamp", { value: 1050 }), {
+				pointerId: 1,
+				pointerType: "mouse",
+				clientX: 190,
+				clientY: 200,
+				button: 0,
+			}),
+		);
+		expect(hint).toHaveBeenCalledWith("Slash faster for the blade to bite");
 	});
 
 	it("an empty-space tap does not spend a firecracker", () => {
@@ -161,10 +219,11 @@ describe("game controls", () => {
 	});
 
 	it.each(["rod", "pole", "line"] as const)(
-		"new %s cloth stays exactly still until interaction",
+		"new %s cloth stays calm until interaction and adds hardware colliders",
 		(mount) => {
 			game.load(sandboxLevel({ ...DEFAULT_SANDBOX, mount }));
 			const cloth = game.cloth!;
+			expect(cloth.colliders.length).toBeGreaterThan(0);
 			const rest = cloth.pos.slice(0, cloth.np * 3);
 			const substep = vi.spyOn(cloth, "substep");
 			vi.spyOn(performance, "now").mockReturnValue(0);
@@ -183,6 +242,34 @@ describe("game controls", () => {
 		},
 	);
 
+	it("stays in calm equilibrium when awake in still air with live physics", () => {
+		game.load(sandboxLevel({ ...DEFAULT_SANDBOX, mount: "batten" }));
+		const cloth = game.cloth!;
+		const rest = cloth.pos.slice(0, cloth.np * 3);
+		const normals = vi.spyOn(cloth, "updateNormals");
+		// Wake physics via gravity nudge then restore to 1g in still air
+		game.setGravityScale(1.01);
+		game.setGravityScale(1);
+		game.setWindScale(0);
+		vi.spyOn(performance, "now").mockReturnValue(0);
+		game.start();
+		for (let frame = 1; frame <= 20; frame++) tick(frame * 30);
+		expect(normals).toHaveBeenCalled();
+		expect(cloth.tearCount).toBe(0);
+		let maxDrift = 0;
+		for (let p = 0; p < cloth.np; p++) {
+			maxDrift = Math.max(
+				maxDrift,
+				Math.hypot(
+					cloth.pos[p * 3] - rest[p * 3],
+					cloth.pos[p * 3 + 1] - rest[p * 3 + 1],
+					cloth.pos[p * 3 + 2] - rest[p * 3 + 2],
+				),
+			);
+		}
+		expect(maxDrift).toBeLessThan(0.02);
+	});
+
 	it("zero wind disables turbulence too, and can be turned back on", () => {
 		game.setWindScale(0);
 		game.wind.update(1);
@@ -194,6 +281,53 @@ describe("game controls", () => {
 		expect(Math.hypot(...v)).toBeGreaterThan(0);
 	});
 
+	it("setWindDirection steers the breeze and clears back to environment heading", () => {
+		game.setWindScale(2);
+		game.setWindDirection(90);
+		expect(game.wind.directed).toBe(true);
+		expect(Math.abs(game.wind.bx)).toBeLessThan(1e-6);
+		expect(game.wind.bz).toBeGreaterThan(0);
+
+		game.setWindDirection(null);
+		expect(game.wind.directed).toBe(false);
+		expect(game.wind.bx).toBeGreaterThan(0);
+	});
+
+	it("setStrengthScale clamps safely and applies to current and newly loaded cloth", () => {
+		game.setStrengthScale(0.1);
+		expect(game.cloth!.strengthScale).toBe(0.35);
+		game.setStrengthScale(10);
+		expect(game.cloth!.strengthScale).toBe(2.5);
+		game.setStrengthScale(1.4);
+		expect(game.cloth!.strengthScale).toBe(1.4);
+		game.load(sandboxLevel(DEFAULT_SANDBOX));
+		expect(game.cloth!.strengthScale).toBe(1.4);
+	});
+
+	it("unpinAll drops all pins, wakes the cloth and clears user pin props", () => {
+		game.load(sandboxLevel(DEFAULT_SANDBOX));
+		const c = game.cloth!;
+		c.togglePin(c.cols + 5);
+		const substep = vi.spyOn(c, "substep");
+		game.unpinAll();
+		let pinned = 0;
+		for (let p = 0; p < c.np; p++) if (c.alive[p] && c.pin[p]) pinned++;
+		expect(pinned).toBe(0);
+		vi.spyOn(performance, "now").mockReturnValue(0);
+		game.start();
+		tick(30);
+		expect(substep).toHaveBeenCalled();
+	});
+
+	it("activates level.wind on Kintsugi when unpaused", () => {
+		const kintsugi = levelById("4-5")!;
+		game.load(kintsugi);
+		expect(game.wind.speed).toBe(0);
+		game.setPaused(true);
+		game.setPaused(false);
+		expect(game.wind.speed).toBeGreaterThan(1.5);
+	});
+
 	it("large repeated tears never freeze physics or shake the camera", () => {
 		vi.spyOn(performance, "now").mockReturnValue(0);
 		game.setWindScale(1);
@@ -201,6 +335,7 @@ describe("game controls", () => {
 		const c = game.cloth!;
 		const step = vi.spyOn(c, "substep");
 		const render = vi.mocked(game.renderer.render);
+		const minSteps = Math.floor(0.03 / DT);
 		for (let frame = 1; frame <= 8; frame++) {
 			c.evN = 8;
 			for (let i = 0; i < c.evN; i++) {
@@ -209,7 +344,7 @@ describe("game controls", () => {
 			}
 			step.mockClear();
 			tick(frame * 30);
-			expect(step.mock.calls.length).toBeGreaterThanOrEqual(21);
+			expect(step.mock.calls.length).toBeGreaterThanOrEqual(minSteps);
 			const frameState = render.mock.calls.at(-1)?.[0];
 			expect(frameState?.shakeX).toBe(0);
 			expect(frameState?.shakeY).toBe(0);
@@ -222,6 +357,8 @@ describe("game controls", () => {
 			game.load(sandboxLevel({ ...DEFAULT_SANDBOX, fabric }));
 			game.setQuality("low");
 			const c = game.cloth!;
+			expect(c.selfCollide).toBe(false);
+			expect(c.bendEvery).toBe(2);
 			const emit = vi.spyOn(game.particles, "emit");
 			vi.spyOn(Math, "random").mockReturnValue(0.25);
 			vi.spyOn(performance, "now").mockReturnValue(0);
@@ -240,6 +377,81 @@ describe("game controls", () => {
 				if (args[0] === P_FIBER) expect(args[8]).toBeLessThanOrEqual(0.005);
 		},
 	);
+
+	it("auto-switches off an exhausted limited tool to hand or first available tool on release", () => {
+		const onSwitch = vi.fn();
+		game.cb.onToolAutoSwitch = onSwitch;
+		game.load(levelById("1-6")!);
+		game.setTool("scissors");
+		vi.spyOn(game.cloth!, "cutSegment").mockReturnValue(2);
+
+		// Two cuts exhaust limits.scissors = 2 -> switches to hand
+		for (let i = 0; i < 2; i++) {
+			pointer(canvas, "pointerdown", { clientX: 100, clientY: 150 });
+			pointer(canvas, "pointermove", { clientX: 200, clientY: 150 });
+			pointer(canvas, "pointerup", { clientX: 200, clientY: 150 });
+		}
+		expect(game.tool).toBe("hand");
+		expect(onSwitch).toHaveBeenCalledTimes(1);
+		expect(onSwitch).toHaveBeenLastCalledWith("hand");
+
+		// When hand is not in level.tools (e.g. 3-3: water + torch), falls back to first tool with charges
+		game.load({ ...levelById("3-3")!, limits: { water: 0.01, torch: 5 } });
+		game.setTool("water");
+		pointer(canvas, "pointerdown");
+		vi.spyOn(performance, "now").mockReturnValue(0);
+		game.start();
+		tick(30);
+		pointer(canvas, "pointerup");
+		expect(game.tool).toBe("torch");
+		expect(onSwitch).toHaveBeenCalledTimes(2);
+		expect(onSwitch).toHaveBeenLastCalledWith("torch");
+	});
+
+	it("plays audio.detach when piece count increases", () => {
+		game.load(LEVELS[0]);
+		const c = game.cloth!;
+		vi.spyOn(c, "analyze").mockImplementation(() => {
+			c.pieces = 2;
+		});
+		vi.spyOn(performance, "now").mockReturnValue(0);
+		game.start();
+		for (let frame = 1; frame <= 6; frame++) tick(frame * 30);
+		expect(audio.detach).toHaveBeenCalledOnce();
+		expect(audio.detach).toHaveBeenCalledWith(c.fabric.mass, expect.any(Number));
+	});
+
+	it("supports desktop two-hand anchor rip via right-click and Shift+click with reticle anchor", () => {
+		const reticles: ReticleState[] = [];
+		game.cb.onReticle = (r) => reticles.push(r);
+		game.setTool("hand");
+		const c = game.cloth!;
+		vi.spyOn(c, "raycast").mockReturnValue(2);
+		c.hitTri = 0;
+
+		// Right-click places anchor
+		pointer(canvas, "pointerdown", { pointerType: "mouse", button: 2, clientX: 120, clientY: 160 });
+		expect(c.grabs).toHaveLength(1);
+		expect(reticles.at(-1)?.anchorX).toBeDefined();
+		expect(reticles.at(-1)?.anchorY).toBeDefined();
+
+		// Releasing right-click removes anchor
+		pointer(canvas, "pointerup", { pointerType: "mouse", button: 2, buttons: 0 });
+		expect(c.grabs).toHaveLength(0);
+		expect(reticles.at(-1)?.anchorX).toBeUndefined();
+
+		// Shift + left-click places anchor, Shift keyup releases it
+		pointer(canvas, "pointerdown", {
+			pointerType: "mouse",
+			button: 0,
+			shiftKey: true,
+			clientX: 150,
+			clientY: 180,
+		});
+		expect(c.grabs).toHaveLength(1);
+		window.dispatchEvent(Object.assign(new Event("keyup"), { key: "Shift" }));
+		expect(c.grabs).toHaveLength(0);
+	});
 
 	it("rotation preserves the same cloth and its cuts", () => {
 		game.resize(1200, 800);
@@ -290,6 +502,7 @@ describe("game controls", () => {
 		game.setTool("torch");
 		const heat = vi.spyOn(game.cloth!, "heatAt");
 		pointer(canvas, "pointerdown");
+		expect(audio.torchStrike).toHaveBeenCalledOnce();
 		vi.spyOn(performance, "now").mockReturnValue(0);
 		game.start();
 		tick(30);
@@ -298,10 +511,16 @@ describe("game controls", () => {
 		expect(heat.mock.calls[0][3]).toBeCloseTo(0.034);
 	});
 
-	it("a winning piece count remains stable while loose scraps settle", () => {
-		game.load(LEVELS[0]);
-		const complete = vi.fn();
+	it("a winning piece count remains stable while loose scraps settle and reports metrics", () => {
+		const huds: HudState[] = [];
+		const complete = vi.fn<(r: LevelResult) => void>();
+		game.cb.onHud = (h) => huds.push(h);
 		game.cb.onComplete = complete;
+		game.load(LEVELS[0]);
+		expect(huds.at(-1)?.paceStars).toBe(3);
+		expect(huds.at(-1)?.pieces).toBe(1);
+		expect(huds.at(-1)?.strain).toBe(0);
+
 		let pieces = 2;
 		vi.spyOn(game.cloth!, "analyze").mockImplementation(() => {
 			game.cloth!.pieces = pieces;
@@ -312,7 +531,10 @@ describe("game controls", () => {
 		pieces = 1;
 		for (let frame = 7; frame <= 45; frame++) tick(frame * 30);
 		expect(complete).toHaveBeenCalledOnce();
-		expect(complete.mock.calls[0][0].stats.pieces).toBe(2);
+		const res = complete.mock.calls[0][0];
+		expect(res.stats.pieces).toBe(2);
+		expect(res.metricLabel).toBe("Pieces");
+		expect(res.metricValue).toBe("2");
 	});
 
 	it("offers a retry when the remaining scraps cannot make enough playable pieces", () => {

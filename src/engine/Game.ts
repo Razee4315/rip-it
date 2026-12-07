@@ -3,10 +3,12 @@
  * and reports progress toward the level objective.
  */
 import type { HudState, LevelDef, LevelResult, RunStats } from "@/game/types";
-import { haptic } from "@/lib/haptics";
+import { type HapticPriority, haptic } from "@/lib/haptics";
+import type { ReticleState } from "@/ui/Reticle";
 import { audio } from "./audio/audio";
 import {
 	Cloth,
+	type Collider,
 	DT,
 	EV_BURN,
 	EV_CUT,
@@ -14,16 +16,17 @@ import {
 	EV_STRIDE,
 	EV_TEAR,
 	type Grab,
+	MAX_FAN,
 	PIN_USER,
 } from "./cloth/Cloth";
 import { type Fabric, getFabric } from "./cloth/fabrics";
-import { buildLayout } from "./cloth/layout";
+import { type Mount, buildLayout } from "./cloth/layout";
 import { Wind } from "./cloth/wind";
 import { type Frame, type Prop, QUALITY, Renderer } from "./gfx/Renderer";
 import { paintArt } from "./gfx/art";
 import { ENVS, type EnvDef } from "./gfx/environments";
 import { hexToLinear } from "./gfx/gl";
-import { artProps, mountProps, pinProps } from "./gfx/hardware";
+import { artProps, crackerProps, mountProps, pinProps } from "./gfx/hardware";
 import {
 	P_CONFETTI,
 	P_DROP,
@@ -31,10 +34,12 @@ import {
 	P_FIBER,
 	P_FLAME,
 	P_FLASH,
+	P_GLINT,
 	P_MIST,
 	P_MOTE,
 	P_PETAL,
 	P_PUFF,
+	P_RING,
 	P_SMOKE,
 	P_SPARK,
 	P_STEAM,
@@ -47,8 +52,8 @@ import { TOOLS, type ToolId } from "./tools";
 /** every cloth uses the same mesh density so every level tears the same way */
 const CELL = 0.042;
 const FOV = (30 * Math.PI) / 180;
-/** most substeps one frame may run: enough to cover a 30 fps frame in full */
-const MAX_STEPS = 26;
+/** most substeps one frame may run: enough to cover a 30 fps frame at DT = 1/480 */
+const MAX_STEPS = 20;
 
 export type QualityTier = "low" | "medium" | "high";
 
@@ -58,6 +63,8 @@ export type GameCallbacks = {
 	onFail?: (reason: string) => void;
 	onHint?: (msg: string) => void;
 	onQuality?: (tier: QualityTier) => void;
+	onReticle?: (r: ReticleState) => void;
+	onToolAutoSwitch?: (tool: ToolId) => void;
 };
 
 type Ptr = {
@@ -68,6 +75,7 @@ type Ptr = {
 	py: number;
 	vx: number;
 	vy: number;
+	moved: boolean;
 	t: number;
 	downX: number;
 	downY: number;
@@ -77,7 +85,16 @@ type Ptr = {
 	plx: number;
 	ply: number;
 	plz: number;
+	/** un-peeled drag target Z so 3D peel bias tracks active strain cleanly */
+	baseTz: number;
 	cut: boolean;
+};
+
+type Anchor = {
+	grab: Grab;
+	x: number;
+	y: number;
+	mode: "right" | "shift";
 };
 
 type Cracker = { p: number; t: number; x: number; y: number; z: number };
@@ -108,6 +125,8 @@ export class Game {
 	// view
 	private cssW = 1;
 	private cssH = 1;
+	private rectLeft = 0;
+	private rectTop = 0;
 	private insetTop = 64;
 	private insetBottom = 104;
 	private portrait = false;
@@ -128,9 +147,12 @@ export class Game {
 	private paused = false;
 	private slowmo = false;
 	private windScale = 0;
+	private autoWind = 0;
+	private windManual = false;
 	/** Fresh cloth rests until a tool or world control wakes it. */
 	private clothAwake = false;
 	private gravScale = 1;
+	private strengthScale = 1;
 	private frameMs = 16;
 	private lastInput = 0;
 	private hiddenStop = false;
@@ -144,6 +166,7 @@ export class Game {
 	// play
 	tool: ToolId = "hand";
 	private ptrs = new Map<number, Ptr>();
+	private anchor: Anchor | null = null;
 	private crackers: Cracker[] = [];
 	private state: "idle" | "playing" | "done" | "failed" = "idle";
 	private started = false;
@@ -156,12 +179,29 @@ export class Game {
 	private readout = "";
 	private guard = -1;
 	private initialSplits = 0;
+	private lastPieces = 1;
 	private hudAcc = 0;
 	private lastHint = 0;
 	private lastSnip = 0;
-	private lastCreak = 0;
+	private lastSplash = -1;
+	private lastDrip = -1;
+	private ripStreak = 0;
+	private lastRipMs = Number.NEGATIVE_INFINITY;
+	private lastActionPan = 0;
+	private peakStrain = 0;
+	private tensionActive = false;
 	private cutThisStroke = false;
 	private cover = new Uint8Array(40 * 30);
+
+	// reticle
+	private reticleVisible = false;
+	private reticleX = 0;
+	private reticleY = 0;
+	private reticleOverCloth = false;
+	private reticleTrail: Array<{ x: number; y: number; age: number }> = [];
+	private reticleDirty = false;
+	private lastReticlePush = 0;
+	private lastHoverPick = 0;
 
 	// fx
 	private shake = 0;
@@ -178,6 +218,7 @@ export class Game {
 	private haptics = true;
 	private gentleControls = false;
 	private reducedMotion = false;
+	private blast = 0;
 	private unbind: Array<() => void> = [];
 	private frame: Frame = {
 		time: 0,
@@ -193,6 +234,10 @@ export class Game {
 		fireG: 0.45,
 		fireB: 0.12,
 		fireI: 0,
+		blast: 0,
+		blastX: 0,
+		blastY: 0,
+		blastZ: 0,
 	};
 
 	constructor(canvas: HTMLCanvasElement, cb: GameCallbacks = {}, tier?: QualityTier) {
@@ -201,9 +246,18 @@ export class Game {
 		this.tier = tier ?? "medium";
 		this.autoQuality = !tier;
 		this.renderer = new Renderer(canvas, QUALITY[this.tier]);
+		if (!tier && typeof this.renderer.recommendedTier === "function") {
+			const rec = this.renderer.recommendedTier();
+			if (rec !== this.tier) {
+				this.tier = rec;
+				this.renderer.setQuality(QUALITY[rec]);
+			}
+		}
+		this.syncRect();
 		this.bindInput();
 		const vis = () => {
 			if (document.hidden) {
+				this.reticleVisible = false;
 				this.releaseAll();
 				if (this.running) {
 					this.hiddenStop = true;
@@ -241,6 +295,7 @@ export class Game {
 		this.stop();
 		for (const u of this.unbind) u();
 		this.unbind = [];
+		audio.setTension(0);
 		audio.setFire(0);
 		audio.setSpray(false);
 		audio.setBlower(false);
@@ -251,7 +306,14 @@ export class Game {
 		this.paused = p;
 		this.acc = 0;
 		this.last = performance.now();
-		if (p) this.releaseAll();
+		if (p) {
+			this.releaseAll();
+			this.reticleVisible = false;
+			this.reticleTrail.length = 0;
+			this.pushReticle(true);
+		} else if (this.level?.wind && this.level.wind > 0 && !this.clothAwake) {
+			this.wakeCloth();
+		}
 	}
 
 	setHaptics(on: boolean) {
@@ -261,28 +323,51 @@ export class Game {
 	setControls(gentle: boolean, reducedMotion: boolean) {
 		this.gentleControls = gentle;
 		this.reducedMotion = reducedMotion;
-		if (this.cloth) this.cloth.pullThreshold = gentle ? 0.18 : 0.1;
+		if (this.cloth) this.cloth.pullThreshold = gentle ? 0.1 : 0.045;
 	}
 
 	setQuality(tier: QualityTier | "auto") {
 		this.autoQuality = tier === "auto";
-		if (tier !== "auto" && tier !== this.tier) {
-			this.tier = tier;
-			this.renderer.setQuality(QUALITY[tier]);
+		const target =
+			tier === "auto"
+				? typeof this.renderer.recommendedTier === "function"
+					? this.renderer.recommendedTier()
+					: "medium"
+				: tier;
+		if (target !== this.tier) {
+			this.tier = target;
+			this.renderer.setQuality(QUALITY[target]);
+			this.applyClothQuality();
 			this.resize(this.cssW, this.cssH);
 		}
 	}
 
 	/** Sandbox dials. */
 	setWindScale(v: number) {
+		this.windManual = true;
 		this.windScale = Number.isFinite(v) ? clamp(v, 0, 100) : 0;
 		this.applyWind();
 		if (this.windScale > 0) this.clothAwake = true;
+	}
+	setWindDirection(deg: number | null) {
+		if (deg === null || !Number.isFinite(deg)) this.wind.clearDirection();
+		else this.wind.setDirection(deg);
+		this.applyWind();
 	}
 	setGravityScale(v: number) {
 		if (v !== this.gravScale) this.clothAwake = true;
 		this.gravScale = v;
 		if (this.cloth) this.cloth.gravity = -9.81 * v;
+	}
+	setStrengthScale(scale: number) {
+		this.strengthScale = Number.isFinite(scale) ? clamp(scale, 0.35, 2.5) : 1;
+		if (this.cloth) this.cloth.strengthScale = this.strengthScale;
+	}
+	unpinAll() {
+		if (!this.cloth) return;
+		this.cloth.unpinAll();
+		this.clothAwake = true;
+		this.rebuildProps();
 	}
 	setSlowmo(on: boolean) {
 		this.slowmo = on;
@@ -292,6 +377,8 @@ export class Game {
 		if (t === this.tool) return;
 		this.releaseAll();
 		this.tool = t;
+		this.reticleTrail.length = 0;
+		this.pushReticle(true);
 	}
 
 	/** Screen space the UI covers (px): the cloth is framed between the two. */
@@ -305,6 +392,7 @@ export class Game {
 	resize(cssW: number, cssH: number) {
 		this.cssW = Math.max(1, cssW);
 		this.cssH = Math.max(1, cssH);
+		this.syncRect();
 		this.portrait = this.cssW / this.cssH < 0.85;
 		this.renderer.resize(this.cssW, this.cssH, window.devicePixelRatio || 1);
 		// Reframe the existing cloth; rotation must not erase a run or sandbox edits.
@@ -312,8 +400,28 @@ export class Game {
 		this.frameCamera();
 	}
 
-	private fx(pattern: number | number[]) {
-		if (this.haptics) haptic(pattern);
+	private syncRect() {
+		const r = this.canvas.getBoundingClientRect();
+		this.rectLeft = r.left;
+		this.rectTop = r.top;
+	}
+
+	private applyClothQuality() {
+		if (!this.cloth) return;
+		this.cloth.selfCollide = this.tier !== "low";
+		this.cloth.bendEvery = this.tier === "low" ? 2 : 1;
+	}
+
+	private wakeCloth() {
+		this.clothAwake = true;
+		if (!this.windManual && this.windScale === 0 && this.autoWind > 0) {
+			this.windScale = this.autoWind;
+			this.applyWind();
+		}
+	}
+
+	private fx(pattern: number | number[], priority: HapticPriority = "low") {
+		if (this.haptics) haptic(pattern, priority);
 	}
 
 	// ════════════════════════════════════════════════════════════
@@ -358,10 +466,13 @@ export class Game {
 			pins: lay.pins,
 			floorY: 0,
 			wallZ: env.wallZ,
+			colliders: mountColliders(def.mount, topY, w, h),
 		});
-		cloth.pullThreshold = this.gentleControls ? 0.18 : 0.1;
+		cloth.pullThreshold = this.gentleControls ? 0.1 : 0.045;
 		cloth.gravity = -9.81 * this.gravScale;
+		cloth.strengthScale = this.strengthScale;
 		this.cloth = cloth;
+		this.applyClothQuality();
 
 		if (def.target) {
 			const poly = shapePolygon(def.target, w / h);
@@ -395,10 +506,25 @@ export class Game {
 		}
 
 		this.windScale = 0;
+		this.windManual = false;
 		this.clothAwake = false;
+		const baseWind = Math.abs(env.wind[0]) || 0.1;
+		if (level.wind !== undefined && level.wind > 0) {
+			this.autoWind = level.wind / baseWind;
+		} else if (def.mount.kind === "pole") {
+			this.autoWind = 1.8 / baseWind;
+		} else {
+			this.autoWind = 0;
+		}
 		this.applyWind();
 		this.wind.time = 0;
-		cloth.settle(level.pre ? 1.6 : 1.1, null);
+		if (def.mount.kind === "pole") {
+			const breeze = new Wind();
+			breeze.set(3.5, 0, 0.15, 0.2, 0.05);
+			cloth.settle(level.pre ? 1.6 : 1.1, breeze);
+		} else {
+			cloth.settle(level.pre ? 1.6 : 1.1, null);
+		}
 		cloth.prepare(this.wind);
 		// soaked patches should still be wet when play begins
 		if (level.pre) for (const op of level.pre) if (op.op === "wet") this.rewet(op.u, op.v, op.r);
@@ -452,6 +578,7 @@ export class Game {
 		this.particles.clear();
 		this.particles.floorY = 0;
 		this.crackers = [];
+		this.renderer.dynamicProps = [];
 		this.stats = blankStats();
 		this.left = { ...(level.limits ?? {}) };
 		this.state = level.objective.type === "sandbox" ? "idle" : "playing";
@@ -462,16 +589,32 @@ export class Game {
 		this.guard = -1;
 		this.shake = 0;
 		this.flash = 0;
+		this.blast = 0;
 		this.boomLight = 0;
 		this.acc = 0;
+		this.ripStreak = 0;
+		this.lastRipMs = Number.NEGATIVE_INFINITY;
+		this.lastActionPan = 0;
+		this.lastSplash = -1;
+		this.lastDrip = -1;
+		this.peakStrain = 0;
+		this.reticleOverCloth = false;
+		this.reticleTrail.length = 0;
+		if (this.tensionActive) {
+			audio.setTension(0);
+			this.tensionActive = false;
+		}
 		if (!level.tools.includes(this.tool)) this.tool = level.tools[0];
 		if (fadeIn) {
 			this.fade = 1;
 			this.fadeTo = 0;
 		}
 		audio.setAmbience(env.id);
+		this.lastPieces = Number.MAX_SAFE_INTEGER;
 		this.evaluate();
+		this.lastPieces = cloth.pieces;
 		this.pushHud();
+		this.pushReticle(true);
 		this.last = performance.now();
 		this.lastInput = this.last;
 	}
@@ -491,8 +634,8 @@ export class Game {
 		const w = this.env.wind;
 		const s = this.windScale;
 		this.wind.set(w[0] * s, 0, w[1] * s, w[2], w[3] * Math.min(2, s));
-		this.particles.windX = w[0] * s * 0.35;
-		this.particles.windZ = w[1] * s * 0.35;
+		this.particles.windX = this.wind.bx * 0.35;
+		this.particles.windZ = this.wind.bz * 0.35;
 	}
 
 	private rebuildProps() {
@@ -510,18 +653,19 @@ export class Game {
 		const W = this.cssW,
 			H = this.cssH;
 		const aspect = W / H;
-		const top = this.topY + 0.14;
-		const bottom = -0.06;
+		const mount = this.level?.cloth.mount.kind;
+		const isTitle = this.level?.id === "title";
+		const top = this.topY + (mount === "rod" || mount === "batten" ? 0.18 : 0.14);
+		const bottom = isTitle ? 0.28 : -0.06;
 		const a = 1 - (2 * this.insetTop) / H,
 			b = 1 - (2 * this.insetBottom) / H;
 		let hh = (top - bottom) / Math.max(0.5, a + b);
-		const mount = this.level?.cloth.mount.kind;
-		const side = mount === "line" ? 0.2 : mount === "pole" ? 0.22 : 0.16;
+		const side = isTitle ? 0.1 : mount === "line" ? 0.2 : mount === "pole" ? 0.22 : 0.16;
 		hh = Math.max(hh, (this.clothW / 2 + side) / aspect);
 		const yc = (top + bottom) / 2 + ((this.insetTop - this.insetBottom) / H) * hh;
 		const dist = hh / Math.tan(FOV / 2);
 		const cx = mount === "pole" ? -0.02 : 0;
-		this.camPos = [cx, yc + hh * 0.16, dist];
+		this.camPos = [cx, yc + hh * (isTitle ? 0.1 : 0.16), dist];
 		lookAt(this.view, this.camPos, [cx, yc, 0], [0, 1, 0]);
 		perspective(this.proj, FOV, aspect, 0.2, 40);
 		const fx = cx - this.camPos[0],
@@ -551,12 +695,15 @@ export class Game {
 		const c0 = this.cloth;
 		const busy =
 			this.ptrs.size > 0 ||
+			this.anchor !== null ||
+			this.reticleTrail.length > 0 ||
 			now - this.lastInput < 2500 ||
 			(c0 !== null && c0.nBurning > 0) ||
 			this.crackers.length > 0 ||
 			this.doneTimer >= 0 ||
 			Math.abs(this.fade - this.fadeTo) > 0.01 ||
-			this.shake > 0;
+			this.shake > 0 ||
+			this.blast > 0;
 		if (!busy && now - this.last < 1000 / 30 - 0.5) return;
 		const raw = now - this.last;
 		this.last = now;
@@ -588,6 +735,7 @@ export class Game {
 				if (this.clothAwake) {
 					cloth.prepare(this.wind);
 					for (let s = 0; s < steps; s++) cloth.substep();
+					cloth.updateNormals();
 					cloth.updateState(simDt);
 				}
 				this.updateCrackers(simDt);
@@ -619,12 +767,17 @@ export class Game {
 		if (this.shake < 0.0002) this.shake = 0;
 		this.flash *= 0.0005 ** dt;
 		this.boomLight *= 0.001 ** dt;
+		if (this.blast > 0) this.blast = Math.max(0, this.blast - dt * 2.4);
 		const f = this.frame;
 		f.time = this.time;
 		f.shakeX = !this.reducedMotion && this.shake ? rand(-this.shake, this.shake) : 0;
 		f.shakeY = !this.reducedMotion && this.shake ? rand(-this.shake, this.shake) : 0;
 		f.fade = clamp(this.fade, 0, 1);
 		f.flash = this.reducedMotion ? 0 : this.flash;
+		f.blast = this.reducedMotion ? 0 : this.blast;
+		f.blastX = this.boomPos[0];
+		f.blastY = this.boomPos[1];
+		f.blastZ = this.boomPos[2];
 		f.flicker = this.env.flicker
 			? 1 +
 				0.16 * Math.sin(this.time * 11) * Math.sin(this.time * 4.3) +
@@ -632,6 +785,7 @@ export class Game {
 			: 1;
 		this.lightFrame(f);
 		this.renderer.render(f, this.particles);
+		this.tickReticle(dt);
 	};
 
 	/** Step the render quality down if this device can't hold a smooth frame rate. */
@@ -643,6 +797,7 @@ export class Game {
 			this.slowFrames = 0;
 			this.tier = this.tier === "high" ? "medium" : "low";
 			this.renderer.setQuality(QUALITY[this.tier]);
+			this.applyClothQuality();
 			this.renderer.resize(this.cssW, this.cssH, window.devicePixelRatio || 1);
 			this.cb.onQuality?.(this.tier);
 		}
@@ -690,8 +845,8 @@ export class Game {
 			f.fireZ = this.fire[2];
 			f.fireI = this.fireI;
 		}
-		audio.setFire(c ? Math.min(1, c.nBurning / 70) : 0);
-		audio.setWind(this.wind.speed);
+		audio.setFire(!this.paused && c ? Math.min(1, c.nBurning / 70) : 0);
+		audio.setWind(this.paused ? 0 : this.wind.speed);
 	}
 
 	// ════════════════════════════════════════════════════════════
@@ -700,18 +855,8 @@ export class Game {
 
 	private bindInput() {
 		const cv = this.canvas;
-		const pos = (e: PointerEvent) => {
-			const r = cv.getBoundingClientRect();
-			return [e.clientX - r.left, e.clientY - r.top];
-		};
-		const down = (e: PointerEvent) => {
-			audio.wake();
-			this.lastInput = performance.now();
-			if (this.paused || !this.cloth || this.state === "done" || this.state === "failed") return;
-			if (e.pointerType === "mouse" && e.button !== 0) return;
-			// only the hand is multi-touch; every other tool follows the first finger
-			if (this.tool !== "hand" && this.ptrs.size > 0) return;
-			const [x, y] = pos(e);
+		const pos = (e: PointerEvent) => [e.clientX - this.rectLeft, e.clientY - this.rectTop];
+		const startPointer = (e: PointerEvent, x: number, y: number) => {
 			const p: Ptr = {
 				id: e.pointerId,
 				x,
@@ -720,6 +865,7 @@ export class Game {
 				py: y,
 				vx: 0,
 				vy: 0,
+				moved: false,
 				t: e.timeStamp,
 				downX: x,
 				downY: y,
@@ -728,6 +874,7 @@ export class Game {
 				plx: 0,
 				ply: 0,
 				plz: 0,
+				baseTz: 0,
 				cut: false,
 			};
 			this.ptrs.set(e.pointerId, p);
@@ -738,7 +885,36 @@ export class Game {
 			}
 			if (!this.started && this.state === "playing") this.started = true;
 			this.toolDown(p);
-			if (p.grab || this.tool !== "hand") this.clothAwake = true;
+			if (p.grab || this.tool !== "hand") this.wakeCloth();
+		};
+		const down = (e: PointerEvent) => {
+			audio.wake();
+			this.lastInput = performance.now();
+			this.syncRect();
+			if (this.paused || !this.cloth || this.state === "done" || this.state === "failed") return;
+			const [x, y] = pos(e);
+			this.reticleX = x;
+			this.reticleY = y;
+			this.reticleVisible = true;
+			if (e.pointerType === "mouse" && e.button === 2) {
+				if (this.tool === "hand") {
+					this.placeAnchor(x, y, "right");
+					try {
+						cv.setPointerCapture(e.pointerId);
+					} catch {
+						/* not capturable */
+					}
+				}
+				return;
+			}
+			if (e.pointerType === "mouse" && e.button !== 0) return;
+			if (e.pointerType === "mouse" && e.shiftKey && this.tool === "hand" && !this.anchor) {
+				if (this.placeAnchor(x, y, "shift")) return;
+			}
+			// only the hand is multi-touch; every other tool follows the first finger
+			if (this.tool !== "hand" && this.ptrs.size > 0) return;
+			startPointer(e, x, y);
+			this.pushReticle(true);
 		};
 		const movePoint = (e: PointerEvent) => {
 			const p = this.ptrs.get(e.pointerId);
@@ -746,12 +922,24 @@ export class Game {
 			const [x, y] = pos(e);
 			const now = performance.now();
 			this.lastInput = now;
+			this.reticleX = x;
+			this.reticleY = y;
+			this.reticleVisible = true;
+			this.reticleDirty = true;
 			// The dispatch event often repeats the final coalesced sample. Counting
 			// that zero-distance sample halves blade velocity on touch devices.
 			if (x === p.x && y === p.y) return;
 			const dt = Math.max(1, e.timeStamp - p.t);
-			p.vx = p.vx * 0.5 + ((x - p.x) / dt) * 500;
-			p.vy = p.vy * 0.5 + ((y - p.y) / dt) * 500;
+			const vx = ((x - p.x) / dt) * 1000;
+			const vy = ((y - p.y) / dt) * 1000;
+			if (!p.moved) {
+				p.vx = vx;
+				p.vy = vy;
+				p.moved = true;
+			} else {
+				p.vx = p.vx * 0.5 + vx * 0.5;
+				p.vy = p.vy * 0.5 + vy * 0.5;
+			}
 			p.t = e.timeStamp;
 			p.px = p.x;
 			p.py = p.y;
@@ -761,53 +949,203 @@ export class Game {
 			if (!this.paused) this.toolMove(p);
 		};
 		const move = (e: PointerEvent) => {
-			// Touchscreens merge samples. Preserve the actual curve and event timing so a
-			// fast stroke does not shortcut a corner or depend on how long this handler takes.
-			const samples = e.getCoalescedEvents?.() ?? [];
-			if (samples.length) {
-				const stride = Math.max(1, Math.ceil(samples.length / 32));
-				for (let i = 0; i < samples.length; i += stride) movePoint(samples[i]);
+			if (
+				e.pointerType === "mouse" &&
+				typeof e.buttons === "number" &&
+				!this.paused &&
+				this.cloth &&
+				this.state !== "done" &&
+				this.state !== "failed"
+			) {
+				if (this.anchor?.mode === "right" && (e.buttons & 2) === 0) {
+					this.releaseAnchor();
+				}
+				if (this.tool === "hand" && this.anchor?.mode === "right") {
+					if ((e.buttons & 1) !== 0 && !this.ptrs.has(e.pointerId)) {
+						const [x, y] = pos(e);
+						startPointer(e, x, y);
+					} else if ((e.buttons & 1) === 0 && this.ptrs.has(e.pointerId)) {
+						const p = this.ptrs.get(e.pointerId);
+						if (p) {
+							this.ptrs.delete(e.pointerId);
+							this.toolUp(p);
+						}
+					}
+				}
 			}
-			movePoint(e);
+			if (this.ptrs.has(e.pointerId)) {
+				// Touchscreens merge samples. Preserve the actual curve and event timing so a
+				// fast stroke does not shortcut a corner or depend on how long this handler takes.
+				const samples = e.getCoalescedEvents?.() ?? [];
+				if (samples.length) {
+					const stride = Math.max(1, Math.ceil(samples.length / 32));
+					for (let i = 0; i < samples.length; i += stride) movePoint(samples[i]);
+				}
+				movePoint(e);
+				this.pushReticle(false);
+			} else if (e.pointerType !== "touch") {
+				const [x, y] = pos(e);
+				this.reticleX = x;
+				this.reticleY = y;
+				this.reticleVisible = !this.paused;
+				this.reticleDirty = true;
+				const now = performance.now();
+				if (this.cloth && !this.paused && now - this.lastHoverPick > 32) {
+					this.lastHoverPick = now;
+					this.reticleOverCloth = this.pick(x, y);
+				}
+				this.pushReticle(false);
+			}
 		};
 		const up = (e: PointerEvent) => {
+			if (
+				e.pointerType === "mouse" &&
+				this.anchor?.mode === "right" &&
+				(e.button === 2 || (typeof e.buttons === "number" && (e.buttons & 2) === 0))
+			) {
+				this.releaseAnchor();
+			}
 			const p = this.ptrs.get(e.pointerId);
-			if (!p) return;
-			// Some devices deliver the final position only on release.
-			movePoint(e);
-			this.ptrs.delete(e.pointerId);
-			this.toolUp(p);
+			if (p) {
+				// Some devices deliver the final position only on release.
+				movePoint(e);
+				this.ptrs.delete(e.pointerId);
+				this.toolUp(p);
+			}
+			if (e.pointerType === "touch" && this.ptrs.size === 0) this.reticleVisible = false;
+			else if (e.pointerType !== "touch") {
+				const [ux, uy] = pos(e);
+				if (ux < 0 || uy < 0 || ux > this.cssW || uy > this.cssH) {
+					this.reticleVisible = false;
+					this.reticleOverCloth = false;
+				}
+			}
+			this.pushReticle(true);
 		};
 		const cancel = (e: PointerEvent) => {
+			if (this.anchor?.mode === "right") this.releaseAnchor();
 			const p = this.ptrs.get(e.pointerId);
-			if (!p) return;
-			this.ptrs.delete(e.pointerId);
-			this.toolUp(p, true);
+			if (p) {
+				this.ptrs.delete(e.pointerId);
+				this.toolUp(p, true);
+			}
+			if (e.pointerType === "touch" && this.ptrs.size === 0) this.reticleVisible = false;
+			else if (e.pointerType !== "touch") {
+				const [cx, cy] = pos(e);
+				if (cx < 0 || cy < 0 || cx > this.cssW || cy > this.cssH) {
+					this.reticleVisible = false;
+					this.reticleOverCloth = false;
+				}
+			}
+			this.pushReticle(true);
+		};
+		const leave = () => {
+			if (this.ptrs.size === 0 && !this.anchor) {
+				this.reticleVisible = false;
+				this.reticleOverCloth = false;
+				this.pushReticle(true);
+			}
+		};
+		const keyUp = (e: KeyboardEvent) => {
+			if (e.key === "Shift" && this.anchor?.mode === "shift") {
+				this.releaseAnchor();
+				this.pushReticle(true);
+			}
 		};
 		const ctx = (e: Event) => e.preventDefault();
-		const blur = () => this.releaseAll();
+		const blur = () => {
+			this.reticleVisible = false;
+			this.releaseAll();
+		};
 		cv.addEventListener("pointerdown", down);
 		cv.addEventListener("pointermove", move);
 		cv.addEventListener("pointerup", up);
 		cv.addEventListener("pointercancel", cancel);
 		cv.addEventListener("lostpointercapture", cancel);
+		cv.addEventListener("pointerleave", leave);
 		cv.addEventListener("contextmenu", ctx);
 		window.addEventListener("blur", blur);
+		window.addEventListener("keyup", keyUp);
 		this.unbind.push(
 			() => cv.removeEventListener("pointerdown", down),
 			() => cv.removeEventListener("pointermove", move),
 			() => cv.removeEventListener("pointerup", up),
 			() => cv.removeEventListener("pointercancel", cancel),
 			() => cv.removeEventListener("lostpointercapture", cancel),
+			() => cv.removeEventListener("pointerleave", leave),
 			() => cv.removeEventListener("contextmenu", ctx),
 			() => window.removeEventListener("blur", blur),
+			() => window.removeEventListener("keyup", keyUp),
 		);
 	}
 
 	private releaseAll() {
+		this.releaseAnchor();
 		const pointers = [...this.ptrs.values()];
 		this.ptrs.clear();
 		for (const p of pointers) this.toolUp(p, true);
+		this.peakStrain = 0;
+		this.tensionActive = false;
+		audio.setTension(0);
+		this.wind.jetOn = false;
+		this.torchOn = false;
+		audio.setSpray(false);
+		audio.setBlower(false);
+		audio.setTorch(false);
+		this.reticleTrail.length = 0;
+		this.reticleOverCloth = false;
+		this.pushReticle(true);
+	}
+
+	private releaseAnchor() {
+		if (!this.anchor) return;
+		this.cloth?.release(this.anchor.grab);
+		this.anchor = null;
+		this.reticleDirty = true;
+		if (this.ptrs.size === 0) {
+			this.peakStrain = 0;
+			if (this.tensionActive) {
+				audio.setTension(0);
+				this.tensionActive = false;
+			}
+		}
+	}
+
+	private placeAnchor(x: number, y: number, mode: "right" | "shift"): boolean {
+		this.releaseAnchor();
+		const got = this.grabAt(x, y);
+		if (!got) return false;
+		this.anchor = { grab: got.grab, x, y, mode };
+		this.reticleOverCloth = true;
+		this.lastActionPan = this.panAt(got.hx);
+		if (!this.started && this.state === "playing") this.started = true;
+		this.wakeCloth();
+		this.fx(6, "medium");
+		this.pushReticle(true);
+		return true;
+	}
+
+	private grabAt(x: number, y: number): { grab: Grab; hx: number; hy: number; hz: number } | null {
+		const c = this.cloth;
+		if (!c) return null;
+		let real = this.pick(x, y);
+		let hitTri = real ? c.hitTri : -1;
+		if (!real) {
+			// forgiving grab: a near miss still takes hold of the closest cloth
+			this.project();
+			const n = c.pickScreen(x, y, 20);
+			if (n >= 0) {
+				this.hit[0] = c.pos[n * 3];
+				this.hit[1] = c.pos[n * 3 + 1];
+				this.hit[2] = c.pos[n * 3 + 2];
+				hitTri = c.fanN[n] > 0 ? c.fan[n * MAX_FAN] : -1;
+				real = true;
+			}
+		}
+		if (!real) return null;
+		const grab = c.grab(this.hit[0], this.hit[1], this.hit[2], CELL * 2.0, hitTri);
+		if (!grab) return null;
+		return { grab, hx: this.hit[0], hy: this.hit[1], hz: this.hit[2] };
 	}
 
 	/** World-space ray through a screen point. */
@@ -873,6 +1211,40 @@ export class Game {
 		this.cb.onHint?.(msg);
 	}
 
+	private panAt(x: number): number {
+		const hw = Math.max(0.35, this.clothW * 0.65);
+		return clamp(x / hw, -0.7, 0.7);
+	}
+
+	private panScreen(sx: number): number {
+		if (this.cssW <= 1) return 0;
+		return clamp(((sx / this.cssW) * 2 - 1) * 0.7, -0.7, 0.7);
+	}
+
+	private checkAutoSwitch() {
+		const lv = this.level;
+		if (!lv || this.state === "done" || this.state === "failed") return;
+		const curLeft = this.left[this.tool];
+		if (curLeft === undefined || curLeft > 0) return;
+		let next: ToolId | undefined;
+		if (lv.tools.includes("hand") && (this.left.hand === undefined || this.left.hand > 0)) {
+			next = "hand";
+		} else {
+			next = lv.tools.find((t) => {
+				if (t === this.tool) return false;
+				const rem = this.left[t];
+				return rem === undefined || rem > 0;
+			});
+		}
+		if (next && next !== this.tool) {
+			this.tool = next;
+			this.reticleTrail.length = 0;
+			this.cb.onToolAutoSwitch?.(next);
+			this.pushHud();
+			this.pushReticle(true);
+		}
+	}
+
 	private toolDown(p: Ptr) {
 		const c = this.cloth;
 		if (!c) return;
@@ -880,24 +1252,16 @@ export class Game {
 		if (!this.canUse(tool)) return;
 		switch (tool) {
 			case "hand": {
-				let real = this.pick(p.x, p.y);
-				if (!real) {
-					// forgiving grab: a near miss still takes hold of the closest cloth
-					this.project();
-					const n = c.pickScreen(p.x, p.y, 20);
-					if (n >= 0) {
-						this.hit[0] = c.pos[n * 3];
-						this.hit[1] = c.pos[n * 3 + 1];
-						this.hit[2] = c.pos[n * 3 + 2];
-						real = true;
-					}
-				}
-				if (real) {
-					p.grab = c.grab(this.hit[0], this.hit[1], this.hit[2], CELL * 2.1);
-					p.plx = this.hit[0];
-					p.ply = this.hit[1];
-					p.plz = this.hit[2];
-					if (p.grab) this.fx(6);
+				const got = this.grabAt(p.x, p.y);
+				this.reticleOverCloth = Boolean(got);
+				if (got) {
+					p.grab = got.grab;
+					p.plx = got.hx;
+					p.ply = got.hy;
+					p.plz = got.hz;
+					p.baseTz = got.hz;
+					this.lastActionPan = this.panAt(got.hx);
+					this.fx(6, "low");
 				}
 				break;
 			}
@@ -905,9 +1269,10 @@ export class Game {
 			case "blade":
 				c.beginStroke();
 				this.cutThisStroke = false;
+				this.reticleTrail = [{ x: p.x, y: p.y, age: 0 }];
 				break;
 			case "torch":
-				audio.ignite();
+				audio.torchStrike(this.panScreen(p.x));
 				audio.setTorch(true);
 				break;
 			case "water":
@@ -923,8 +1288,10 @@ export class Game {
 					c.togglePin(n);
 					this.spend("pin", 1);
 					this.rebuildProps();
-					audio.pin();
-					this.fx(10);
+					const pan = this.panScreen(p.x);
+					this.lastActionPan = pan;
+					audio.pin(pan);
+					this.fx(10, "medium");
 				}
 				break;
 			}
@@ -933,6 +1300,7 @@ export class Game {
 				break;
 			case "cracker": {
 				const real = this.pick(p.x, p.y);
+				this.reticleOverCloth = real;
 				if (!real) break;
 				let n = -1;
 				if (real) {
@@ -947,8 +1315,10 @@ export class Game {
 					z: this.hit[2] + 0.02,
 				});
 				this.spend("cracker", 1);
-				audio.fuse();
-				this.fx(8);
+				const pan = this.panAt(this.hit[0]);
+				this.lastActionPan = pan;
+				audio.fuse(pan);
+				this.fx(8, "medium");
 				break;
 			}
 		}
@@ -967,12 +1337,16 @@ export class Game {
 				const den = r[3] * f[0] + r[4] * f[1] + r[5] * f[2];
 				if (Math.abs(den) < 1e-5) break;
 				const t = ((p.plx - r[0]) * f[0] + (p.ply - r[1]) * f[1] + (p.plz - r[2]) * f[2]) / den;
+				const peel = p.grab.strain > 0.04 ? Math.min(0.14, (p.grab.strain - 0.04) * 0.55) : 0;
 				p.grab.tx = r[0] + r[3] * t;
 				p.grab.ty = Math.max(0.02, r[1] + r[4] * t);
-				p.grab.tz = r[2] + r[5] * t;
+				p.baseTz = r[2] + r[5] * t;
+				p.grab.tz = p.baseTz + peel;
+				this.lastActionPan = this.panAt(p.grab.tx);
 				break;
 			}
 			case "scissors": {
+				this.pushTrailPoint(p.x, p.y);
 				if (!this.canUse("scissors")) break;
 				const d = Math.hypot(p.x - p.px, p.y - p.py);
 				if (d < 0.5) break;
@@ -982,9 +1356,12 @@ export class Game {
 				break;
 			}
 			case "blade": {
+				this.pushTrailPoint(p.x, p.y);
 				if (!this.canUse("blade")) break;
 				const sp = Math.hypot(p.vx, p.vy);
-				if (sp < 520) break;
+				const bladeMin =
+					this.cssW > 10 ? clamp(Math.min(this.cssW, this.cssH) * 0.65, 320, 520) : 520;
+				if (sp < bladeMin) break;
 				this.project();
 				const n = c.cutSegment(p.px, p.py, p.x, p.y, 0.5);
 				if (n) this.afterCut(p, n, true);
@@ -1001,17 +1378,72 @@ export class Game {
 	private afterCut(p: Ptr, n: number, blade: boolean) {
 		p.cut = true;
 		this.cutThisStroke = true;
+		const pan = this.panScreen(p.x);
+		this.lastActionPan = pan;
 		const now = performance.now();
 		if (blade) {
 			if (now - this.lastSnip > 110) {
-				audio.slash(clamp(Math.hypot(p.vx, p.vy) / 2600, 0.2, 1));
+				audio.slash(clamp(Math.hypot(p.vx, p.vy) / 2600, 0.2, 1), this.fabric.sound, pan);
 				this.lastSnip = now;
-				this.fx(12);
+				this.fx(12, "medium");
+			}
+			if (this.tier !== "low" && this.pick(p.x, p.y)) {
+				this.particles.emit(
+					P_GLINT,
+					this.hit[0],
+					this.hit[1],
+					this.hit[2] + 0.018,
+					rand(-0.2, 0.2),
+					rand(-0.1, 0.25),
+					0.08,
+					rand(0.12, 0.22),
+					0.032,
+					2.8,
+					2.9,
+					3.2,
+					0.9,
+				);
+				this.particles.emit(
+					P_SPARK,
+					this.hit[0],
+					this.hit[1],
+					this.hit[2] + 0.015,
+					rand(-0.7, 0.7),
+					rand(-0.3, 0.9),
+					rand(0.1, 0.6),
+					rand(0.12, 0.24),
+					0.004,
+					2.6,
+					2.7,
+					3.0,
+					0.85,
+				);
 			}
 		} else if (now - this.lastSnip > 150) {
-			audio.snip();
+			audio.snip(this.fabric.sound, {
+				pan,
+				speed: clamp(Math.hypot(p.vx, p.vy) / 1400, 0.2, 1.5),
+				tapSnip: false,
+			});
 			this.lastSnip = now;
-			this.fx(5);
+			this.fx(5, "medium");
+			if (this.tier !== "low" && this.pick(p.x, p.y)) {
+				this.particles.emit(
+					P_GLINT,
+					this.hit[0],
+					this.hit[1],
+					this.hit[2] + 0.018,
+					0,
+					0.05,
+					0.05,
+					0.16,
+					0.026,
+					2.4,
+					2.5,
+					2.7,
+					0.85,
+				);
+			}
 		}
 		void n;
 	}
@@ -1022,10 +1454,27 @@ export class Game {
 		this.project();
 		const m = c.sewAt(p.x, p.y, 38);
 		if (m > 0) {
-			audio.sew();
-			this.fx(4);
+			const pan = this.panScreen(p.x);
+			this.lastActionPan = pan;
+			audio.sew(pan);
+			this.fx(4, "low");
 			this.spend("needle", 0);
 			this.pick(p.x, p.y);
+			this.particles.emit(
+				P_GLINT,
+				this.hit[0],
+				this.hit[1],
+				this.hit[2] + 0.02,
+				0,
+				0.08,
+				0.06,
+				0.22,
+				0.024,
+				1.2,
+				2.4,
+				1.5,
+				0.85,
+			);
 			for (let i = 0; i < 2; i++)
 				this.particles.emit(
 					P_SPARK,
@@ -1059,8 +1508,29 @@ export class Game {
 				c.beginStroke();
 				const half = (CELL * 1.5 * this.cssH) / (2 * Math.tan(FOV / 2) * this.camPos[2]);
 				const n = c.cutSegment(p.x - half, p.y, p.x + half, p.y, 0.12);
-				audio.snip();
+				audio.snip(this.fabric.sound, { pan: this.panScreen(p.x), tapSnip: true });
+				this.fx(6, "medium");
+				if (n && this.tier !== "low" && this.pick(p.x, p.y)) {
+					this.particles.emit(
+						P_GLINT,
+						this.hit[0],
+						this.hit[1],
+						this.hit[2] + 0.018,
+						0,
+						0.06,
+						0.06,
+						0.18,
+						0.03,
+						2.6,
+						2.7,
+						2.9,
+						0.9,
+					);
+				}
 				if (n) this.cutThisStroke = true;
+			}
+			if (tool === "blade" && !forced && !this.cutThisStroke && p.travel > 70) {
+				this.hint("Slash faster for the blade to bite");
 			}
 			if (this.cutThisStroke) {
 				c.endStroke();
@@ -1075,6 +1545,15 @@ export class Game {
 			audio.setSpray(false);
 			audio.setBlower(false);
 			audio.setTorch(false);
+			if (!this.anchor) {
+				this.peakStrain = 0;
+				if (this.tensionActive) {
+					audio.setTension(0);
+					this.tensionActive = false;
+				}
+			}
+			if (!forced || (!this.paused && this.state === "playing" && (this.left[this.tool] ?? 1) <= 0))
+				this.checkAutoSwitch();
 		}
 	}
 
@@ -1084,10 +1563,24 @@ export class Game {
 		if (!c) return;
 		this.torchOn = false;
 		this.wind.jetOn = false;
-		let creak = 0;
+		let peakTension = 0;
+		let peakLag = 0;
+		let tensionX = 0;
+		const sampleGrab = (g: Grab) => {
+			const lagNorm = clamp(g.strain / 0.22, 0, 1);
+			const tNorm = clamp(Math.max(g.tension, lagNorm * 0.75), 0, 1);
+			if (tNorm > peakTension) {
+				peakTension = tNorm;
+				tensionX = g.tx;
+			}
+			if (g.strain > peakLag) peakLag = g.strain;
+		};
+		if (this.anchor) sampleGrab(this.anchor.grab);
 		for (const p of this.ptrs.values()) {
 			if (p.grab) {
-				if (p.grab.strain > creak) creak = p.grab.strain;
+				const peel = p.grab.strain > 0.04 ? Math.min(0.14, (p.grab.strain - 0.04) * 0.55) : 0;
+				p.grab.tz = p.baseTz + peel;
+				sampleGrab(p.grab);
 				continue;
 			}
 			const tool = this.tool;
@@ -1103,16 +1596,19 @@ export class Game {
 			const toolDt = Math.min(dt, l ?? dt);
 			this.spend(tool, toolDt);
 			const real = this.pick(p.x, p.y);
+			this.reticleOverCloth = real;
 			const hx = this.hit[0],
 				hy = this.hit[1],
 				hz = this.hit[2];
+			const pan = this.panAt(hx);
+			this.lastActionPan = pan;
 			const pxPerM = this.cssH / (2 * Math.tan(FOV / 2) * this.camPos[2]);
 			if (tool === "torch") {
 				this.project();
 				const lit = c.heatAt(p.x, p.y, 0.07 * pxPerM, toolDt * 3.4);
 				if (lit) {
-					audio.ignite();
-					this.fx(10);
+					audio.ignite(pan);
+					this.fx(10, "medium");
 				}
 				this.torchOn = true;
 				this.torchPos = [hx, hy, hz];
@@ -1138,7 +1634,11 @@ export class Game {
 			} else if (tool === "water") {
 				this.project();
 				const out = c.wetAt(p.x, p.y, 0.1 * pxPerM, toolDt * 2.4);
-				if (out) audio.hiss();
+				if (out) audio.hiss(pan);
+				if (real && this.time - this.lastSplash > 0.18) {
+					this.lastSplash = this.time;
+					audio.splash(pan, 0.7);
+				}
 				// spray from the nozzle toward the cloth
 				const r = this.rayBuf;
 				for (let i = 0; i < 4; i++) {
@@ -1185,12 +1685,16 @@ export class Game {
 				}
 			}
 		}
-		// fibres complaining under a hard pull
-		if (creak > 0.12 && this.time - this.lastCreak > 0.09 && Math.random() < 0.4) {
-			this.lastCreak = this.time;
-			audio.creak();
-			if (creak > 0.3 && c.tearCount === this.stats.tears && this.fabric.strength > 5000)
+		this.peakStrain = peakTension;
+		if (peakTension > 0.02) {
+			audio.setTension(peakTension, this.fabric.sound, this.panAt(tensionX));
+			this.tensionActive = true;
+			if (peakLag > 0.24 && c.tearCount === this.stats.tears && this.fabric.strength > 5000) {
 				this.hint(`${this.fabric.name} is too tough to rip bare-handed`);
+			}
+		} else if (this.tensionActive) {
+			audio.setTension(0);
+			this.tensionActive = false;
 		}
 	}
 
@@ -1242,14 +1746,26 @@ export class Game {
 				this.explode(k.x, k.y, k.z);
 			}
 		}
+		if (this.crackers.length === 0) {
+			if (this.renderer.dynamicProps.length > 0) this.renderer.dynamicProps = [];
+		} else {
+			const dyn: Prop[] = [];
+			for (let i = 0; i < this.crackers.length; i++) {
+				const k = this.crackers[i];
+				dyn.push(...crackerProps(k.x, k.y, k.z - 0.02, clamp(k.t / 0.75, 0, 1)));
+			}
+			this.renderer.dynamicProps = dyn;
+		}
 	}
 
 	private explode(x: number, y: number, z: number) {
 		const c = this.cloth;
 		if (!c) return;
 		c.explode(x, y, z, 0.3, 46);
+		this.rebuildProps();
 		const ps = this.particles;
 		ps.emit(P_FLASH, x, y, z + 0.05, 0, 0, 0, 0.16, 0.34, 3.5, 2.6, 1.4, 1);
+		ps.emit(P_RING, x, y, z + 0.04, 0, 0, 0, 0.36, 0.12, 2.8, 1.8, 0.9, 0.9);
 		for (let i = 0; i < 46; i++) {
 			const a = Math.random() * TAU,
 				e = rand(-1, 1),
@@ -1306,15 +1822,37 @@ export class Game {
 			);
 		this.shake = 0.014;
 		this.flash = 0.5;
+		this.blast = 1;
 		this.boomLight = 3.2;
 		this.boomPos = [x, y, z];
-		audio.boom();
-		this.fx([30, 20, 60]);
+		const pan = this.panAt(x);
+		this.lastActionPan = pan;
+		audio.boom(pan);
+		this.fx([30, 20, 60], "high");
 	}
 
 	// ════════════════════════════════════════════════════════════
 	//  effects
 	// ════════════════════════════════════════════════════════════
+
+	private sampleWet(x: number, y: number): number {
+		const c = this.cloth;
+		if (!c || !c.anyWet) return 0;
+		let best = Number.POSITIVE_INFINITY;
+		let w = 0;
+		const step = Math.max(1, (c.np / 180) | 0);
+		for (let p = 0; p < c.np; p += step) {
+			if (!c.alive[p]) continue;
+			const dx = c.pos[p * 3] - x;
+			const dy = c.pos[p * 3 + 1] - y;
+			const d2 = dx * dx + dy * dy;
+			if (d2 < best) {
+				best = d2;
+				w = c.wet[p];
+			}
+		}
+		return best < 0.04 ? w : 0;
+	}
 
 	private drainEvents() {
 		const c = this.cloth;
@@ -1324,7 +1862,11 @@ export class Game {
 		const t = this.threadCol;
 		let tears = 0,
 			mag = 0,
-			cuts = 0;
+			tearX = 0,
+			tearY = 0,
+			cuts = 0,
+			cutX = 0,
+			burns = 0;
 		let debris = this.tier === "low" ? 8 : this.tier === "medium" ? 12 : 18;
 		const mail = c.fabric.look.metal > 0.5;
 		for (let i = 0; i < c.evN; i++) {
@@ -1336,6 +1878,8 @@ export class Game {
 			if (type === EV_TEAR) {
 				tears++;
 				mag += ev[o + 7];
+				tearX += x;
+				tearY += y;
 				if (mail && debris > 0) {
 					const n = Math.min(3, debris);
 					debris -= n;
@@ -1375,6 +1919,7 @@ export class Game {
 				}
 			} else if (type === EV_CUT) {
 				cuts++;
+				cutX += x;
 				if (mail && debris > 0) {
 					const n = Math.min(4, debris);
 					debris -= n;
@@ -1413,6 +1958,7 @@ export class Game {
 					);
 				}
 			} else if (type === EV_BURN) {
+				burns++;
 				for (let k = 0; k < 2; k++)
 					ps.emit(
 						P_EMBER,
@@ -1462,24 +2008,47 @@ export class Game {
 						0.96,
 						0.35,
 					);
-				if (Math.random() < 0.3) audio.hiss();
+				if (Math.random() < 0.3) audio.hiss(this.panAt(x));
 			}
 		}
 		c.evN = 0;
+		if (burns > 0 && this.renderer.props.length > this.staticProps.length) this.rebuildProps();
 		if (tears) {
 			this.stats.tears = c.tearCount;
-			audio.rip(c.fabric.sound, mag / tears, tears);
+			const now = performance.now();
+			this.ripStreak = now - this.lastRipMs < 450 ? Math.min(20, this.ripStreak + 1) : 1;
+			this.lastRipMs = now;
+			const mx = tearX / tears;
+			const my = tearY / tears;
+			const pan = this.panAt(mx);
+			this.lastActionPan = pan;
+			const wet = this.sampleWet(mx, my);
+			let speed = 0;
+			for (let i = 0; i < c.grabs.length; i++) {
+				const s = c.grabs[i].speed / 2.5;
+				if (s > speed) speed = s;
+			}
+			audio.rip(c.fabric.sound, mag / tears, tears, {
+				pan,
+				streak: this.ripStreak,
+				wet,
+				speed: clamp(speed, 0, 2),
+			});
 			if (tears >= 4) {
 				// Feedback never interrupts the simulation or moves the camera.
-				this.fx([8, 18, 12]);
-			} else this.fx(5);
+				this.fx([8, 18, 12], "low");
+			} else this.fx(5, "low");
 		}
-		if (cuts && mail) audio.rip(c.fabric.sound, 0.4, cuts);
+		if (cuts && mail) {
+			const pan = this.panAt(cutX / cuts);
+			this.lastActionPan = pan;
+			audio.rip(c.fabric.sound, 0.4, cuts, { pan });
+		}
 
 		// things landing on the floor
 		if (c.impactN > 3 && c.impactV > 1.2) {
 			const v = clamp((c.impactV - 1) / 4, 0.15, 1);
-			audio.thud(v);
+			audio.thud(v, this.panAt(c.impactX));
 			const dusty = this.env.id !== "backyard";
 			for (let k = 0; k < 4; k++)
 				ps.emit(
@@ -1570,7 +2139,7 @@ export class Game {
 		}
 		if (c.anyWet && Math.random() < dt * 24) {
 			const p = (Math.random() * c.np) | 0;
-			if (c.alive[p] && c.wet[p] > 0.55)
+			if (c.alive[p] && c.wet[p] > 0.55) {
 				ps.emit(
 					P_DROP,
 					c.pos[p * 3],
@@ -1586,6 +2155,11 @@ export class Game {
 					1,
 					0.75,
 				);
+				if (this.time - this.lastDrip > 0.5) {
+					this.lastDrip = this.time;
+					audio.drip(this.panAt(c.pos[p * 3]));
+				}
+			}
 		}
 		// room atmosphere
 		if (Math.random() < dt * (this.moteTarget / 6)) {
@@ -1783,6 +2357,11 @@ export class Game {
 		c.analyze(
 			o.type === "pieces" ? c.initialArea * 0.035 : o.type === "sandbox" ? c.initialArea * 0.02 : 0,
 		);
+		if (c.pieces > this.lastPieces) {
+			audio.detach(this.fabric.mass, this.lastActionPan);
+			this.fx([10, 24, 14], "medium");
+		}
+		this.lastPieces = c.pieces;
 		const st = this.stats;
 		st.pieces = c.pieces;
 		st.burnt = c.burntArea / c.initialArea;
@@ -1909,7 +2488,7 @@ export class Game {
 			this.releaseAll();
 			this.confetti();
 			audio.win();
-			this.fx([20, 40, 20, 40, 90]);
+			this.fx([20, 40, 20, 40, 90], "high");
 			return;
 		}
 		if (!fail && lv.timeLimit && st.time >= lv.timeLimit) fail = "Out of time";
@@ -1924,6 +2503,7 @@ export class Game {
 		if (fail) {
 			this.state = "failed";
 			this.releaseAll();
+			this.pushHud();
 			audio.fail();
 			this.cb.onFail?.(fail);
 		}
@@ -1933,6 +2513,58 @@ export class Game {
 	private hasFuel(tool: ToolId): boolean {
 		const lv = this.level;
 		return !!lv && lv.tools.includes(tool) && (this.left[tool] ?? 1) > 0;
+	}
+
+	private resultMetric(lv: LevelDef): { metricLabel?: string; metricValue?: string } {
+		const st = this.stats;
+		switch (lv.objective.type) {
+			case "cutout":
+				return { metricLabel: "Accuracy", metricValue: `${Math.round(st.quality * 100)}%` };
+			case "protect":
+				return { metricLabel: "Intact", metricValue: `${Math.round(st.quality * 100)}%` };
+			case "burn":
+				if (lv.tools.includes("torch")) {
+					return {
+						metricLabel: "Torch used",
+						metricValue: `${(st.used.torch ?? 0).toFixed(1)}s`,
+					};
+				}
+				return { metricLabel: "Burnt", metricValue: `${Math.round(st.burnt * 100)}%` };
+			case "pieces":
+				if (lv.tools.includes("blade")) {
+					return { metricLabel: "Slashes", metricValue: `${st.used.blade ?? st.strokes}` };
+				}
+				return { metricLabel: "Pieces", metricValue: `${st.pieces}` };
+			case "clear":
+				if (lv.tools.includes("cracker")) {
+					return { metricLabel: "Crackers", metricValue: `${st.used.cracker ?? 0}` };
+				}
+				if (lv.tools.includes("scissors") || lv.tools.includes("blade")) {
+					return { metricLabel: "Cuts", metricValue: `${st.strokes}` };
+				}
+				return { metricLabel: "Cleared", metricValue: `${Math.round(st.quality * 100)}%` };
+			case "reveal":
+				if (lv.tools.includes("scissors")) {
+					return { metricLabel: "Cuts", metricValue: `${st.strokes}` };
+				}
+				return { metricLabel: "Revealed", metricValue: `${Math.round(st.quality * 100)}%` };
+			case "mend":
+				return {};
+			default:
+				return {};
+		}
+	}
+
+	private computePaceStars(): 1 | 2 | 3 {
+		const lv = this.level;
+		if (!lv || lv.objective.type === "sandbox") return 3;
+		const probe: RunStats =
+			lv.objective.type === "cutout" && this.state === "playing"
+				? { ...this.stats, quality: Math.max(this.stats.quality, this.guard >= 0 ? this.guard : 1) }
+				: this.stats;
+		const s2 = lv.stars[0].test(probe);
+		const s3 = lv.stars[1].test(probe);
+		return (1 + (s2 ? 1 : 0) + (s3 ? 1 : 0)) as 1 | 2 | 3;
 	}
 
 	private finish() {
@@ -1946,6 +2578,7 @@ export class Game {
 			stars: 1 + (s2 ? 1 : 0) + (s3 ? 1 : 0),
 			earned,
 			stats: { ...this.stats, used: { ...this.stats.used } },
+			...this.resultMetric(lv),
 		});
 	}
 
@@ -1960,6 +2593,106 @@ export class Game {
 			guard: this.guard,
 			fps: this.fps,
 			started: this.started,
+			pieces: this.cloth?.pieces ?? this.stats.pieces,
+			tears: this.cloth?.tearCount ?? this.stats.tears,
+			strain: this.peakStrain,
+			paceStars: this.computePaceStars(),
+		});
+	}
+
+	// ════════════════════════════════════════════════════════════
+	//  reticle
+	// ════════════════════════════════════════════════════════════
+
+	private pushTrailPoint(x: number, y: number) {
+		const tr = this.reticleTrail;
+		const last = tr[tr.length - 1];
+		if (!last || Math.hypot(x - last.x, y - last.y) >= 4) {
+			tr.push({ x, y, age: 0 });
+			if (tr.length > 24) tr.shift();
+			this.reticleDirty = true;
+		}
+	}
+
+	private tickReticle(dt: number) {
+		const tr = this.reticleTrail;
+		if (tr.length > 0) {
+			const rate = this.tool === "blade" ? 1 / 0.24 : 1 / 0.34;
+			let w = 0;
+			for (let i = 0; i < tr.length; i++) {
+				const pt = tr[i];
+				pt.age += dt * rate;
+				if (pt.age < 1) tr[w++] = pt;
+			}
+			tr.length = w;
+			this.reticleDirty = true;
+		}
+		if (this.reticleDirty || this.ptrs.size > 0 || this.anchor !== null) {
+			this.pushReticle(false);
+		}
+	}
+
+	private toolRadiusPx(): number {
+		const pxPerM = this.cssH / (2 * Math.tan(FOV / 2) * Math.max(0.5, this.camPos[2]));
+		switch (this.tool) {
+			case "torch":
+				return 0.07 * pxPerM;
+			case "water":
+				return 0.1 * pxPerM;
+			case "needle":
+				return 38;
+			case "blower":
+				return 0.24 * pxPerM;
+			default:
+				return 24;
+		}
+	}
+
+	private anchorScreen(): { x: number; y: number } | null {
+		if (!this.anchor) return null;
+		const g = this.anchor.grab;
+		const vp = this.renderer.vp;
+		if (this.cssW > 1 && this.cssH > 1) {
+			const x = g.tx,
+				y = g.ty,
+				z = g.tz;
+			const cw = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+			if (cw > 1e-4) {
+				const cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12];
+				const cy = vp[1] * x + vp[5] * y + vp[9] * z + vp[13];
+				return {
+					x: (cx / cw + 1) * 0.5 * this.cssW,
+					y: (1 - cy / cw) * 0.5 * this.cssH,
+				};
+			}
+		}
+		return { x: this.anchor.x, y: this.anchor.y };
+	}
+
+	private pushReticle(force: boolean) {
+		const emit = this.cb.onReticle;
+		if (!emit) return;
+		const now = performance.now();
+		if (!force && now - this.lastReticlePush < 14) return;
+		this.lastReticlePush = now;
+		this.reticleDirty = false;
+		const anc = this.tool === "hand" ? this.anchorScreen() : null;
+		const trail =
+			(this.tool === "scissors" || this.tool === "blade") && this.reticleTrail.length >= 2
+				? this.reticleTrail.map((pt) => ({ x: pt.x, y: pt.y, age: pt.age }))
+				: undefined;
+		emit({
+			visible: this.reticleVisible && !this.paused,
+			x: this.reticleX,
+			y: this.reticleY,
+			active: this.ptrs.size > 0,
+			overCloth: this.reticleOverCloth || this.ptrs.size > 0,
+			tool: this.tool,
+			strain: this.peakStrain,
+			radiusPx: this.toolRadiusPx(),
+			anchorX: anc?.x,
+			anchorY: anc?.y,
+			trail,
 		});
 	}
 
@@ -1968,6 +2701,52 @@ export class Game {
 		this.fadeTo = 1;
 		return new Promise((r) => setTimeout(r, 260));
 	}
+}
+
+/** Physical colliders matching mountProps() so cloth drapes over rods, poles, battens and frames. */
+function mountColliders(mount: Mount, topY: number, w: number, h: number): Collider[] {
+	if (mount.kind === "rod") {
+		const rodY = topY + 0.075;
+		const half = (w * mount.gather + 0.34) / 2;
+		return [{ kind: "capsule", ax: -half, ay: rodY, az: 0, bx: half, by: rodY, bz: 0, r: 0.016 }];
+	}
+	if (mount.kind === "pole") {
+		const x = -w / 2 - 0.026;
+		const ph = topY + 0.22;
+		return [{ kind: "capsule", ax: x, ay: 0, az: 0, bx: x, by: ph, bz: 0, r: 0.021 }];
+	}
+	if (mount.kind === "batten") {
+		return [{ kind: "box", x: 0, y: topY + 0.006, z: 0, hx: w / 2 + 0.035, hy: 0.019, hz: 0.012 }];
+	}
+	if (mount.kind === "frame") {
+		const t = 0.05;
+		const cy = topY - h / 2;
+		return [
+			{ kind: "box", x: 0, y: topY + t / 2, z: 0, hx: w / 2 + t, hy: t / 2, hz: t / 2 },
+			{ kind: "box", x: 0, y: topY - h - t / 2, z: 0, hx: w / 2 + t, hy: t / 2, hz: t / 2 },
+			{ kind: "box", x: -(w / 2 + t / 2), y: cy, z: 0, hx: t / 2, hy: h / 2, hz: t / 2 },
+			{ kind: "box", x: w / 2 + t / 2, y: cy, z: 0, hx: t / 2, hy: h / 2, hz: t / 2 },
+		];
+	}
+	if (mount.kind === "line") {
+		const postX = w / 2 + 0.42;
+		const ph = topY + 0.3;
+		return [
+			{
+				kind: "capsule",
+				ax: -postX,
+				ay: topY + 0.004,
+				az: -0.006,
+				bx: postX,
+				by: topY + 0.004,
+				bz: -0.006,
+				r: 0.0045,
+			},
+			{ kind: "capsule", ax: -postX, ay: 0, az: -0.006, bx: -postX, by: ph, bz: -0.006, r: 0.038 },
+			{ kind: "capsule", ax: postX, ay: 0, az: -0.006, bx: postX, by: ph, bz: -0.006, r: 0.038 },
+		];
+	}
+	return [];
 }
 
 function blankStats(): RunStats {

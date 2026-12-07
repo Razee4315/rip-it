@@ -1,6 +1,10 @@
 /**
  * CPU particle pool → one instanced draw. Sparks, embers, flame, smoke, steam, water,
  * flying fibres, dust motes, confetti: each kind has its own little physics below.
+ *
+ * Shapes drawn by the particle shader: 0 soft mote · 1 streak (spark / drop) · 2 tumbling
+ * chip · 3 lit smoke · 4 curled thread · 5 flame tongue · 6 blast ring · 7 star glint.
+ * A negative size lays the sprite flat on the floor.
  */
 import { TAU, rand } from "../math";
 
@@ -17,6 +21,10 @@ export const P_PETAL = 9;
 export const P_MIST = 10;
 export const P_FLASH = 11;
 export const P_PUFF = 12;
+/** a crisp four-point star off steel: scissor snips, blade flashes, the needle, ring mail */
+export const P_GLINT = 13;
+/** an expanding shockwave ring: firecracker blasts, a snapped pull */
+export const P_RING = 14;
 
 /** floats per live particle in the sim pool */
 const S = 16;
@@ -158,6 +166,10 @@ export class Particles {
 						d[o + VX] += Math.sin(time * 0.7 + d[o + ROT] * 7) * 0.02 * dt;
 						d[o + VY] += Math.cos(time * 0.9 + d[o + ROT] * 3) * 0.02 * dt;
 						break;
+					case P_GLINT:
+					case P_RING:
+						drag = 6;
+						break;
 					case P_CONFETTI:
 					case P_PETAL:
 						g = kind === P_PETAL ? -0.5 : -2.6;
@@ -198,6 +210,7 @@ export class Particles {
 	fill(): number {
 		const d = this.d,
 			out = this.out;
+		const floor = this.floorY + 0.0041;
 		for (let i = 0; i < this.n; i++) {
 			const o = i * S,
 				q = i * INSTANCE_STRIDE;
@@ -213,6 +226,8 @@ export class Particles {
 				stretch = 0,
 				aspect = 1,
 				rot = d[o + ROT];
+			// confetti, petals and threads that have come to rest lie flat on the ground
+			const settled = d[o + SPIN] === 0 && d[o + Y] <= floor;
 			switch (kind) {
 				case P_SPARK:
 					shape = 1;
@@ -230,8 +245,12 @@ export class Particles {
 					g *= 1 - t * 0.5;
 					break;
 				case P_FLAME: {
+					// a licking tongue, upright, swaying a little as it rises
+					shape = 5;
 					add = 1;
-					size *= 1 - t * 0.75;
+					size *= 1.45 * (1 - t * 0.6);
+					aspect = 0.62;
+					rot = Math.sin(rot * 2.3 + t * 9) * 0.18;
 					a *= Math.min(1, t * 8) * (1 - t);
 					// white core → orange → red as it rises
 					g *= 1 - t * 0.7;
@@ -255,8 +274,10 @@ export class Particles {
 					a *= 1 - t;
 					break;
 				case P_FIBER:
+					// a loose yarn: long and thin enough to read as a thread as it flutters down
 					shape = 4;
-					aspect = 0.3;
+					size *= 4.2;
+					aspect = 0.24;
 					a *= (1 - t) ** 1.2;
 					break;
 				case P_MOTE:
@@ -264,16 +285,41 @@ export class Particles {
 					add = 1;
 					break;
 				case P_CONFETTI:
-				case P_PETAL:
+				case P_PETAL: {
 					shape = 2;
 					// tumbling: the chip turns edge-on and back
-					aspect = 0.25 + 0.75 * Math.abs(Math.sin(rot * 1.7));
+					const turn = Math.abs(Math.sin(rot * 1.7));
+					aspect = settled ? 0.85 : 0.25 + 0.75 * turn;
 					a *= Math.min(1, (1 - t) * 4);
+					// about a third of the confetti is foil: it flashes as it faces the light
+					if (kind === P_CONFETTI && (d[o + LIFE] * 91.7) % 1 < 0.35 && !settled) {
+						const c = Math.abs(Math.cos(rot * 1.7));
+						const glint = 1 + 3.5 * c ** 14;
+						r *= glint;
+						g *= glint;
+						b *= glint;
+					}
 					break;
+				}
 				case P_FLASH:
+					// the blast: a hot core with a shockwave front racing outward
+					shape = 6;
 					add = 1;
 					size *= 0.4 + t * 1.6;
 					a *= (1 - t) * (1 - t);
+					break;
+				case P_GLINT:
+					shape = 7;
+					add = 1;
+					size *= 0.55 + 0.45 * Math.sin(Math.min(1, t * 1.6) * Math.PI);
+					rot = rot * 0.15 + t * 0.6;
+					a *= 1 - t * t;
+					break;
+				case P_RING:
+					shape = 6;
+					add = 1;
+					size *= 0.25 + t * 1.75;
+					a *= (1 - t) * (1 - t) * 0.8;
 					break;
 				default:
 					break;
@@ -281,7 +327,7 @@ export class Particles {
 			out[q] = d[o + X];
 			out[q + 1] = d[o + Y];
 			out[q + 2] = d[o + Z];
-			out[q + 3] = size;
+			out[q + 3] = settled && (shape === 2 || shape === 4) ? -size : size;
 			out[q + 4] = d[o + VX];
 			out[q + 5] = d[o + VY];
 			out[q + 6] = d[o + VZ];

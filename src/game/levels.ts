@@ -166,7 +166,7 @@ export const LEVELS: LevelDef[] = [
 		},
 		tools: ["scissors"],
 		objective: { type: "cutout" },
-		stars: [accuracy(74), accuracy(86)],
+		stars: [accuracy(70), accuracy(82)],
 	},
 	{
 		id: "1-5",
@@ -174,7 +174,7 @@ export const LEVELS: LevelDef[] = [
 		n: 5,
 		name: "Silk Scarf",
 		brief: "Shred the scarf into five",
-		tip: "Make short, firm pulls and let go between rips. Use two fingers to pull a loose piece apart.",
+		tip: "Make short, firm pulls. Use two fingers — or right-click / Shift — to hold a loose piece and rip it apart.",
 		env: "backyard",
 		cloth: {
 			fabric: "silk",
@@ -276,7 +276,7 @@ export const LEVELS: LevelDef[] = [
 		},
 		tools: ["scissors"],
 		objective: { type: "cutout" },
-		stars: [accuracy(72), accuracy(84)],
+		stars: [accuracy(68), accuracy(80)],
 	},
 	{
 		id: "2-4",
@@ -344,7 +344,7 @@ export const LEVELS: LevelDef[] = [
 		},
 		tools: ["scissors"],
 		objective: { type: "protect", clear: 0.62, keep: 0.9 },
-		stars: [keep(97), cuts(5)],
+		stars: [keep(93), cuts(5)],
 	},
 
 	// ════════════ World 3 · The Forge ════════════
@@ -396,16 +396,16 @@ export const LEVELS: LevelDef[] = [
 			print: { pattern: { kind: "tartan", color: "#7a1f1f", color2: "#1f4d2e" }, hem: "#f0e6c8" },
 		},
 		tools: ["torch"],
-		limits: { torch: 6 },
+		limits: { torch: 7 },
 		pre: [
-			{ op: "wet", u: 0.1, v: 0.5, r: 0.16 },
-			{ op: "wet", u: 0.3, v: 0.5, r: 0.16 },
-			{ op: "wet", u: 0.5, v: 0.5, r: 0.16 },
-			{ op: "wet", u: 0.7, v: 0.5, r: 0.16 },
-			{ op: "wet", u: 0.9, v: 0.5, r: 0.16 },
+			{ op: "wet", u: 0.1, v: 0.5, r: 0.14 },
+			{ op: "wet", u: 0.3, v: 0.5, r: 0.14 },
+			{ op: "wet", u: 0.5, v: 0.5, r: 0.14 },
+			{ op: "wet", u: 0.7, v: 0.5, r: 0.14 },
+			{ op: "wet", u: 0.9, v: 0.5, r: 0.14 },
 		],
 		objective: { type: "burn", pct: 0.6 },
-		stars: [under(28), sparing("torch", 2.5, "Use the torch sparingly")],
+		stars: [under(28), sparing("torch", 3.5, "Use the torch sparingly")],
 	},
 	{
 		id: "3-3",
@@ -476,7 +476,7 @@ export const LEVELS: LevelDef[] = [
 		},
 		tools: ["scissors"],
 		objective: { type: "cutout" },
-		stars: [accuracy(74), accuracy(86)],
+		stars: [accuracy(70), accuracy(82)],
 	},
 	{
 		id: "3-6",
@@ -507,7 +507,7 @@ export const LEVELS: LevelDef[] = [
 		world: 4,
 		n: 1,
 		name: "Shoji",
-		brief: "Punch out half the paper screen",
+		brief: "Tear open the paper screen",
 		tip: "Paper rips dead straight. Grab the middle and pull.",
 		env: "dojo",
 		cloth: {
@@ -520,8 +520,8 @@ export const LEVELS: LevelDef[] = [
 			gap: 0.3,
 		},
 		tools: ["hand"],
-		objective: { type: "clear", pct: 0.45 },
-		stars: [under(20), under(10)],
+		objective: { type: "clear", pct: 0.35 },
+		stars: [under(22), under(13)],
 	},
 	{
 		id: "4-2",
@@ -598,7 +598,7 @@ export const LEVELS: LevelDef[] = [
 		},
 		tools: ["scissors"],
 		objective: { type: "cutout" },
-		stars: [accuracy(78), accuracy(88)],
+		stars: [accuracy(72), accuracy(82)],
 	},
 	{
 		id: "4-5",
@@ -608,6 +608,7 @@ export const LEVELS: LevelDef[] = [
 		brief: "Mend three tears in the wind",
 		tip: "Pin a flapping edge down first, then stitch.",
 		env: "dojo",
+		wind: 2.2,
 		cloth: {
 			fabric: "linen",
 			w: 1.5,

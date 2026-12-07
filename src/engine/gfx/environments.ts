@@ -11,6 +11,13 @@ export type EnvDef = {
 	name: string;
 	/** how far behind the cloth the back wall stands (m) */
 	wallZ: number;
+	/** radius of a curved sweep joining floor and wall (m); omitted = a sharp corner */
+	cove?: number;
+	/**
+	 * Apparent size of the key light: how fast a shadow's penumbra widens with the gap between
+	 * caster and receiver (m of blur per m of gap). Sun ≈ 0.01, big softbox ≈ 0.04.
+	 */
+	softness?: number;
 	/** direction toward the key light */
 	lightDir: RGB;
 	lightCol: RGB;
@@ -46,6 +53,8 @@ export const ENVS: Record<EnvId, EnvDef> = {
 		index: 0,
 		name: "The Studio",
 		wallZ: -0.75,
+		cove: 0.42,
+		softness: 0.03,
 		lightDir: n([-0.42, 0.74, 0.62]),
 		lightCol: mul([1, 0.94, 0.86], 3.1),
 		sky: [0.17, 0.185, 0.23],
@@ -67,6 +76,7 @@ export const ENVS: Record<EnvId, EnvDef> = {
 		index: 1,
 		name: "Laundry Day",
 		wallZ: -1.7,
+		softness: 0.012,
 		lightDir: n([-0.5, 0.72, 0.5]),
 		lightCol: mul([1, 0.93, 0.78], 3.7),
 		sky: [0.4, 0.52, 0.72],
@@ -88,6 +98,7 @@ export const ENVS: Record<EnvId, EnvDef> = {
 		index: 2,
 		name: "Grand Theatre",
 		wallZ: -1.2,
+		softness: 0.016,
 		lightDir: n([-0.45, 0.78, 0.5]),
 		lightCol: mul([1, 0.85, 0.64], 3.6),
 		spot: { offset: [-1.6, 2.6, 3.2], angle: 0.5 },
@@ -110,6 +121,7 @@ export const ENVS: Record<EnvId, EnvDef> = {
 		index: 3,
 		name: "The Forge",
 		wallZ: -0.8,
+		softness: 0.026,
 		lightDir: n([0.5, 0.7, 0.55]),
 		lightCol: mul([1, 0.8, 0.58], 2.5),
 		sky: [0.075, 0.07, 0.085],
@@ -131,6 +143,7 @@ export const ENVS: Record<EnvId, EnvDef> = {
 		index: 4,
 		name: "Paper Dojo",
 		wallZ: -1.0,
+		softness: 0.026,
 		lightDir: n([0.4, 0.72, 0.6]),
 		lightCol: mul([1, 0.86, 0.66], 2.5),
 		sky: [0.25, 0.2, 0.135],

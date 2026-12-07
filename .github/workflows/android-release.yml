@@ -93,6 +93,15 @@ jobs:
       - name: Init Android project
         run: npx tauri android init
 
+      - name: Add Android VIBRATE permission
+        run: |
+          set -euo pipefail
+          MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ] && ! grep -q 'android.permission.VIBRATE' "$MANIFEST"; then
+            sed -i '/<application/i \    <uses-permission android:name="android.permission.VIBRATE" />' "$MANIFEST"
+          fi
+          grep -n 'uses-permission' "$MANIFEST" || true
+
       - name: Copy android icons over generated res
         run: |
           set -euo pipefail

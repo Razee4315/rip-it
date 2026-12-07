@@ -21,14 +21,55 @@ export class Wind {
 	jetPower = 0;
 	jetRadius = 0.35;
 
+	/**
+	 * Horizontal heading of the breeze (unit vector in the XZ plane) when overridden with
+	 * setDirection(). 0° blows toward +X (left to right on screen), 90° toward +Z (out of the
+	 * screen, at the camera), 180° toward -X, 270° into the scene.
+	 */
+	dirX = 1;
+	dirZ = 0;
+	private dirSet = false;
+
 	private gustNow = 1;
 
+	/**
+	 * Base breeze, gustiness and turbulence. While a heading override is active (see
+	 * setDirection), the horizontal speed of (bx, bz) is kept but turned onto that heading.
+	 */
 	set(bx: number, by: number, bz: number, gust: number, turb: number) {
+		if (this.dirSet) {
+			const h = Math.hypot(bx, bz);
+			bx = h * this.dirX;
+			bz = h * this.dirZ;
+		}
 		this.bx = bx;
 		this.by = by;
 		this.bz = bz;
 		this.gust = gust;
 		this.turb = turb;
+	}
+
+	/** Turn the breeze to blow along a compass heading in degrees, keeping its speed. */
+	setDirection(angleDeg: number) {
+		const a = (angleDeg * Math.PI) / 180;
+		this.dirX = Math.cos(a);
+		this.dirZ = Math.sin(a);
+		this.dirSet = true;
+		const h = Math.hypot(this.bx, this.bz);
+		this.bx = h * this.dirX;
+		this.bz = h * this.dirZ;
+	}
+
+	/** Drop the heading override; later set() calls use their components as given. */
+	clearDirection() {
+		this.dirSet = false;
+		this.dirX = 1;
+		this.dirZ = 0;
+	}
+
+	/** True while setDirection() is steering the breeze. */
+	get directed() {
+		return this.dirSet;
 	}
 
 	get speed() {
@@ -52,8 +93,10 @@ export class Wind {
 	base(x: number, y: number, z: number, out: Float32Array) {
 		const t = this.time;
 		const g = this.gustNow;
-		// travelling ripples so the gust front visibly sweeps across the cloth
-		const ph = x * 2.1 - t * 2.6;
+		// travelling ripples so the gust front visibly sweeps across the cloth — along the
+		// override heading when one is set, otherwise along x as always
+		const along = this.dirSet ? x * this.dirX + z * this.dirZ : x;
+		const ph = along * 2.1 - t * 2.6;
 		const rip = 1 + 0.35 * Math.sin(ph + y * 1.3) * this.gust;
 		let wx = this.bx * g * rip;
 		let wy = this.by * g * rip;

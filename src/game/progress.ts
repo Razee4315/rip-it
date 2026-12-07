@@ -1,6 +1,6 @@
 /** What the player has done and how they like the game set up. */
 import { loadKey, saveKey } from "@/lib/storage";
-import { LEVELS, WORLDS, levelsOfWorld } from "./levels";
+import { LEVELS, levelsOfWorld } from "./levels";
 import type { LevelDef, LevelResult } from "./types";
 
 export type Settings = {
@@ -37,10 +37,25 @@ export const DEFAULT_SAVE: Save = {
 	},
 };
 
+/** Respect the OS reduced-motion preference on fresh saves when no value was saved. */
+function prefersReducedMotion(): boolean {
+	try {
+		return (
+			typeof window !== "undefined" &&
+			Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
+		);
+	} catch {
+		return false;
+	}
+}
+
 /** Accept old saves, and fall back safely if a stored setting is invalid. */
 export function normalizeSettings(value: unknown): Settings {
-	const defaults = DEFAULT_SAVE.settings;
-	if (!value || typeof value !== "object") return { ...defaults };
+	const defaults: Settings = {
+		...DEFAULT_SAVE.settings,
+		reducedMotion: prefersReducedMotion(),
+	};
+	if (!value || typeof value !== "object") return defaults;
 	const s = value as Record<string, unknown>;
 	const bool = (key: keyof Settings) =>
 		typeof s[key] === "boolean" ? (s[key] as boolean) : (defaults[key] as boolean);
@@ -138,4 +153,4 @@ export function resumeLevel(save: Save): LevelDef {
 	return LEVELS[0];
 }
 
-export const TOTAL_STARS = WORLDS.length * 6 * 3;
+export const TOTAL_STARS = LEVELS.length * 3;

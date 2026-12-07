@@ -86,6 +86,8 @@ export type LevelDef = {
 	stars: [StarRule, StarRule];
 	art?: ArtKind;
 	pre?: PreOp[];
+	/** optional ambient wind speed (m/s) for levels that rely on breeze */
+	wind?: number;
 };
 
 export type LevelResult = {
@@ -94,6 +96,8 @@ export type LevelResult = {
 	/** which of the three stars were earned */
 	earned: [boolean, boolean, boolean];
 	stats: RunStats;
+	metricLabel?: string;
+	metricValue?: string;
 };
 
 export type HudState = {
@@ -109,4 +113,10 @@ export type HudState = {
 	guard: number;
 	fps: number;
 	started: boolean;
+	pieces: number;
+	tears: number;
+	/** 0..1 active peak grab tension */
+	strain: number;
+	/** live projected star rating based on current time/tools used */
+	paceStars: 1 | 2 | 3;
 };
