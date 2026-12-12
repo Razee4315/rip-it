@@ -2,11 +2,11 @@
 
 ## App icon
 
-`icon.svg` is the single source for every icon size. A square of red cloth ripped down the middle, with light breaking through the tear.
+`icon.svg` is the single source for every icon size. A stitched red flag and a yellow lightning bolt on a mountain-blue background.
 
-- Full-bleed dark background, no transparency.
-- Everything that matters sits inside the central 66% (Android adaptive safe zone).
-- Shapes, gradients and blurs only. No text and no fonts, so it renders the same everywhere.
+- Full-bleed sky gradient, no transparency.
+- The central bolt stays visible under round launcher masks.
+- Shapes and gradients only. No text and no fonts, so it renders the same everywhere.
 
 Generate the platform icons from it:
 
@@ -20,22 +20,24 @@ The release workflows run this themselves. `public/icon.svg` is a copy used as t
 
 | Token | Hex | Use |
 |-------|-----|-----|
-| Ink | `#0b0a0d` | Background, launcher background |
-| Cream | `#f6efe2` | Text |
-| Signal red | `#ff4a2b` | Primary actions, the selected tool |
-| Ember | `#ff8a3c` | Progress, heat |
-| Gold | `#ffc24b` | Stars |
+| Ink | `#0b2033` | Background, launcher background |
+| Cream | `#fff9e9` | Text |
+| Signal red | `#ff4824` | Progress and alerts |
+| Ember | `#ff9442` | Progress, heat |
+| Gold | `#ffcf50` | Stars, primary actions and the selected tool |
 
 The tokens live at the top of `src/styles/app.css`.
 
 ## Type
 
-- **Anton** for the wordmark, headings and numbers. Always uppercase.
+- **Lilita One** for menus and display text. The title uses custom paths printed directly on the linen.
+- **Caveat Brush** for the pull gesture.
+- **Anton** for block lettering printed on other cloth.
 - **Outfit** for everything else.
 
-Both are bundled with the app (`@fontsource`), so nothing is fetched at runtime.
+All four fonts are bundled with the app (`@fontsource`), so nothing is fetched at runtime.
 
 ## Motifs
 
-- The wordmark is torn across the middle (two clipped halves, slightly offset).
+- The flag’s lightning bolt reappears on the launcher icon and the Laundry Day illustration.
 - Buttons and cards carry a dashed line just inside their edge, like stitching on a sewn-on patch.

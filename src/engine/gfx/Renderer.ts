@@ -60,6 +60,7 @@ import {
 	UP_FS,
 } from "./shaders/misc";
 import { WEAVE_FS } from "./shaders/weave";
+import { paintValley } from "./valley";
 
 export type Quality = {
 	/** fraction of device pixels to render */
@@ -212,6 +213,7 @@ export class Renderer {
 	private weaveTex: WebGLTexture[] = [];
 	private pWeave: Program | null = null;
 	private printTex: WebGLTexture;
+	private valleyTex: WebGLTexture | null = null;
 	private artTex: WebGLTexture | null = null;
 
 	private scene: Target | null = null;
@@ -1146,6 +1148,15 @@ export class Renderer {
 		const gl = this.gl;
 		const e = this.env;
 		if (!e || !this.envTex) return;
+		if (e.valley) {
+			this.valleyTex = this.uploadCanvas(paintValley(this.w, this.h), this.valleyTex);
+			this.envDirty = false;
+			return;
+		}
+		if (this.valleyTex) {
+			gl.deleteTexture(this.valleyTex);
+			this.valleyTex = null;
+		}
 		const p = this.pBake;
 		gl.bindFramebuffer(gl.FRAMEBUFFER, this.envTex.fbo);
 		gl.viewport(0, 0, this.w, this.h);
@@ -1333,7 +1344,13 @@ export class Renderer {
 			gl.uniform4f(p.u.uMat, lk.rough, lk.spec, lk.sheen, lk.aniso);
 			gl.uniform4f(p.u.uMat2, lk.trans, lk.metal, lk.bump, lk.wrinkle);
 			// the dojo mends in gold, kintsugi-style
-			gl.uniform4f(p.u.uMat3, this.sheenRough, this.hemW, e.id === "dojo" ? 1 : 0, 0);
+			gl.uniform4f(
+				p.u.uMat3,
+				this.sheenRough,
+				this.hemW,
+				e.id === "dojo" ? 1 : 0,
+				e.valley ? 0.32 : 0,
+			);
 			gl.uniform3fv(p.u.uSheenTint, this.sheenCol);
 			gl.uniform3fv(p.u.uThread, this.threadCol);
 			gl.uniform1f(p.u.uTime, f.time);
@@ -1351,7 +1368,8 @@ export class Renderer {
 		{
 			const p = this.pBackdrop;
 			gl.useProgram(p.prog);
-			this.bindTex(0, this.envTex.tex, p.u.uEnvTex);
+			this.bindTex(0, this.valleyTex ?? this.envTex.tex, p.u.uEnvTex);
+			gl.uniform1i(p.u.uValley, e.valley ? 1 : 0);
 			this.bindTex(2, this.noiseTex, p.u.uNoise);
 			this.setShadow(p);
 			gl.activeTexture(gl.TEXTURE4);
@@ -1477,6 +1495,7 @@ export class Renderer {
 				e.grain,
 			);
 			gl.uniform3fv(p.u.uTint, e.tint);
+			gl.uniform1i(p.u.uValley, e.valley ? 1 : 0);
 			gl.uniform1f(p.u.uFade, f.fade);
 			gl.uniform1f(p.u.uTime, f.time);
 			gl.uniform1f(p.u.uAspect, this.w / this.h);

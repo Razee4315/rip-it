@@ -4,7 +4,7 @@ export type Mount =
 	/** curtain rod: `clips` rings along the top, gathered to `gather` of its width into pleats */
 	| { kind: "rod"; clips: number; gather: number }
 	/** washing line: a few pegs along the top edge */
-	| { kind: "line"; pegs: number }
+	| { kind: "line"; pegs: number; gather?: number; banner?: boolean }
 	/** two nails through the top corners; the top edge swags between them */
 	| { kind: "corners"; gather: number }
 	/** flag: the hoist (left edge) is laced to a pole */
@@ -15,6 +15,21 @@ export type Mount =
 	| { kind: "batten" }
 	/** nothing holds it — laid over whatever is underneath */
 	| { kind: "drape"; tilt: number };
+
+/** Centreline of the hanging rope shared by the render mesh and contact solver. */
+export function bannerCord(span: number) {
+	const points = [[-span / 2 - 5, 0.69]];
+	for (let i = -8; i <= 8; i++) points.push([(i * span) / 16, 0.001 * i * i - 0.067]);
+	points.push([span / 2 + 5, 0.69]);
+	return points.slice(1).map(([x, y], i) => ({
+		x0: points[i][0],
+		y0: points[i][1],
+		x1: x,
+		y1: y,
+		z: -0.016,
+		r: 0.013,
+	}));
+}
 
 export type Layout = {
 	positions: Float32Array;
@@ -61,9 +76,11 @@ export function buildLayout(
 
 	if (mount.kind === "rod" || mount.kind === "line" || mount.kind === "corners") {
 		const n = mount.kind === "rod" ? mount.clips : mount.kind === "line" ? mount.pegs : 2;
-		const g = mount.kind === "rod" ? mount.gather : mount.kind === "corners" ? mount.gather : 1;
+		const g = mount.gather ?? 1;
 		const clipCols: number[] = [];
-		for (let k = 0; k < n; k++) clipCols.push(Math.round((k * cols) / (n - 1)));
+		const inset = mount.kind === "line" && mount.banner ? 1 : 0;
+		for (let k = 0; k < n; k++)
+			clipCols.push(inset + Math.round((k * (cols - 2 * inset)) / (n - 1)));
 		const wG = width * g;
 		for (let i = 0; i < nx; i++) {
 			// which pair of clips is this column between?
@@ -77,7 +94,7 @@ export function buildLayout(
 			const amp = ((2 * span) / Math.PI) * Math.sqrt(Math.max(0, 1 / g - 1));
 			const dir = mount.kind === "rod" ? (k % 2 === 0 ? 1 : -1) : 1;
 			const x = cx - wG / 2 + i * sx * g;
-			const wave = Math.sin(Math.PI * t);
+			const wave = Math.sin(Math.PI * Math.max(0, Math.min(1, t)));
 			for (let j = 0; j < ny; j++) {
 				const fall = j * sy;
 				if (mount.kind === "rod") {

@@ -127,9 +127,9 @@ void studio(vec3 P, inout Surf s) {
 	float pwF = max(gFw.x, gFw.z), pwW = max(gFw.x, gFw.y);
 	float c = fbmA(P.xz * 2.5 + uSeed, 2.5 * pwF);
 	float sp = vnA(P.xz * 70.0, vec3(70.0, 0.0, 70.0));
-	vec3 floorA = vec3(0.075, 0.074, 0.082) * (0.7 + 0.6 * c) + 0.008 * sp;
+	vec3 floorA = vec3(0.038, 0.085, 0.135) * (0.7 + 0.6 * c) + 0.008 * sp;
 	float n = fbmA(P.xy * 1.3 + uSeed, 1.3 * pwW);
-	vec3 wallA = vec3(0.115, 0.108, 0.122) * (0.8 + 0.4 * n);
+	vec3 wallA = vec3(0.046, 0.132, 0.205) * (0.8 + 0.4 * n);
 	wallA *= 0.95 + 0.1 * vnA(vec2(P.x * 3.0, P.y * 46.0), vec3(3.0, 46.0, 0.0));
 	s.albedo = mix(floorA, wallA, up);
 	s.rough = mix(0.3 + 0.3 * c, 0.95, up);
@@ -137,6 +137,12 @@ void studio(vec3 P, inout Surf s) {
 	// the softbox pools light on the sweep behind the subject and falls away to the edges
 	vec2 q = (P.xy - uStage.xy - vec2(0.0, uStage.w * 0.15)) / vec2(uStage.z * 1.7, uStage.w * 1.6);
 	s.keyK = mix(0.9, mix(0.12, 1.15, exp(-dot(q, q) * 1.1)), up);
+	// Oblique light from high studio windows, softened by the sweep.
+	float windowX = P.x + 0.56*P.y - 0.36*P.z;
+	float pane = smoothstep(0.03,0.21,abs(fract(windowX*0.94)-0.5));
+	float pool = exp(-0.55*pow(abs(windowX+0.4),2.0));
+	s.keyK *= 0.64 + 0.56*pane*pool;
+	s.emis += vec3(0.009,0.036,0.073)*pool*(0.4+pane);
 	s.ao = 0.6 + 0.4 * smoothstep(0.0, 0.9, P.y + max(P.z - uWallZ - uCove, 0.0) * 0.7);
 }
 
@@ -145,7 +151,7 @@ float fenceTop(float x) {
 	float w = 0.16;
 	float id = floor(x / w);
 	float f = fract(x / w) - 0.5;
-	return 1.72 + 0.035 * (hash21(vec2(id, 3.0)) - 0.5) - abs(f) * 0.12;
+	return 0.84 + 0.035 * (hash21(vec2(id, 3.0)) - 0.5) - abs(f) * 0.12;
 }
 void backyard(vec3 P, vec3 d, bool fl, inout Surf s) {
 	if (fl) {
@@ -166,8 +172,8 @@ void backyard(vec3 P, vec3 d, bool fl, inout Surf s) {
 	float top = fenceTop(P.x);
 	if (P.y > top) {
 		s.sky = 1.0;
-		float h = clamp(d.y * 1.6 + 0.08, 0.0, 1.0);
-		vec3 sky = mix(vec3(0.5, 0.7, 0.92), vec3(0.075, 0.26, 0.72), pow(h, 0.6));
+		float h = clamp(d.y * 1.6 + 0.24, 0.0, 1.0);
+		vec3 sky = mix(vec3(0.82, 1.39, 1.64), vec3(0.022, 0.36, 1.34), pow(h, 0.6));
 		// a warm glow low in the sky on the sun's side
 		vec2 sunP = vec2(uStage.x + uLightDir.x * 6.0, top + 2.4);
 		float sunG = exp(-0.4 * length((P.xy - sunP) * vec2(0.55, 1.0)));
@@ -177,11 +183,14 @@ void backyard(vec3 P, vec3 d, bool fl, inout Surf s) {
 		float clShade = fbm(cp * 2.0 + 7.0);
 		sky = mix(sky, mix(vec3(0.62, 0.68, 0.8), vec3(1.0, 0.99, 0.96) + vec3(0.3, 0.18, 0.05) * sunG, clShade), cl * 0.9);
 		// hedge and treetops beyond the fence, a little hazy with distance
-		float th = top + 0.18 + 0.85 * fbm(vec2(P.x * 0.8 + uSeed, 2.0)) + 0.2 * fbm(vec2(P.x * 6.0, 7.0));
+		// Distant foothills, then a layer of leaves just behind the fence.
+		float ridge = 1.37 + 0.46*fbm(vec2(P.x*1.4+uSeed,2.0)) + 0.17*sin(P.x*3.8);
+		sky = mix(vec3(0.14,0.4,0.49),sky,smoothstep(ridge-.05,ridge+.02,P.y));
+		float th = .94 + .55 * fbm(vec2(P.x * 1.8 + uSeed, 2.0)) + 0.14 * fbm(vec2(P.x * 9.0, 7.0));
 		float edge = 1.0 - smoothstep(th - 0.03, th, P.y);
 		float leaf = fbmA(P.xy * 10.0, 10.0 * max(gFw.x, gFw.y));
 		float lit = smoothstep(th - 0.7, th, P.y);
-		vec3 tree = mix(vec3(0.008, 0.035, 0.008), vec3(0.06, 0.19, 0.03), leaf * (0.35 + 0.65 * lit));
+		vec3 tree = mix(vec3(0.02, 0.13, 0.047), vec3(0.20, 0.49, 0.071), leaf * (0.35 + 0.65 * lit));
 		tree += vec3(0.12, 0.16, 0.03) * smoothstep(0.62, 0.8, leaf) * lit;
 		tree = mix(tree, vec3(0.3, 0.42, 0.55), 0.12);
 		s.emis = mix(sky, tree, edge);
@@ -199,7 +208,12 @@ void backyard(vec3 P, vec3 d, bool fl, inout Surf s) {
 	wood *= 1.0 - 0.55 * knot;
 	// weathering: greyer toward the top where rain and sun get at it
 	wood = mix(wood, vec3(dot(wood, vec3(0.33))) * 1.1, 0.35 * smoothstep(0.6, 1.7, P.y));
-	s.albedo = wood * mix(0.1, 1.0, gap);
+	// Chamfered board edges and a pair of countersunk nails.
+	float nail = length(vec2((f-.5)*w, abs(P.y-.4)-.27));
+	wood *= 1.0+0.36*(1.0-smoothstep(0.0,.074,f));
+	wood = mix(vec3(.054,.039,.024),wood,smoothstep(.005,.01,nail));
+	wood += .24*(1.0-smoothstep(.002,.005,nail));
+	s.albedo = wood * mix(0.17, 1.0, gap);
 	s.N = normalize(vec3((f - 0.5) * (1.0 - gap) * 3.0 + (grain - 0.5) * 0.3, 0.0, 1.0));
 	s.rough = 0.85;
 	s.keyK = 0.55 + 0.45 * smoothstep(0.35, 0.6, fbm(P.xy * 0.9 + vec2(2.0, 5.0)));
@@ -444,6 +458,7 @@ ${SHADOW}
 ${RAY}
 in vec2 vUv;
 uniform sampler2D uEnvTex;
+uniform bool uValley;
 uniform highp sampler2D uShadowRaw;  // the same depth map, read without comparison
 uniform sampler2D uNoise;
 uniform mat4 uLightVP;
@@ -488,6 +503,12 @@ float softShadow(vec4 sc, float bias) {
 }
 
 void main() {
+	if (uValley) {
+		// Undo the title's highlight roll-off for the already painted sky.
+		vec3 paint = texture(uEnvTex, vec2(vUv.x, 1.0-vUv.y)).rgb;
+		oCol = vec4(-log(max(1.0-paint,vec3(0.006))) / 1.4, 1.0);
+		return;
+	}
 	vec4 e = texture(uEnvTex, vUv);
 	vec3 col = e.rgb;
 	if (uEncode > 0.5) col = col * col * 4.0;

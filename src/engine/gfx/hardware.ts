@@ -1,5 +1,5 @@
 /** The physical things a cloth hangs from: rods, rings, pegs, ropes, frames. */
-import type { Layout, Mount } from "../cloth/layout";
+import { type Layout, type Mount, bannerCord } from "../cloth/layout";
 import { compose, hash01, mat4 } from "../math";
 import type { Prop } from "./Renderer";
 
@@ -142,9 +142,80 @@ export function mountProps(mount: Mount, lay: Layout, m: MountInfo): Prop[] {
 				);
 		}
 	} else if (mount.kind === "line") {
+		if (mount.banner) {
+			// A long rope under load bends at each peg. Leave a shallow
+			// catenary between them, then lead the ends out of shot.
+			const span = P[hw[hw.length - 1] * 3] - P[hw[0] * 3];
+			for (const { x0, y0, x1, y1, z, r } of bannerCord(span)) {
+				out.push(
+					prop(
+						"cyl",
+						m.cx + (x0 + x1) / 2,
+						m.topY + (y0 + y1) / 2,
+						m.z + z,
+						r,
+						Math.hypot(x1 - x0, y1 - y0) + 0.003,
+						r,
+						[0.44, 0.23, 0.088],
+						0.88,
+						0,
+						2,
+						Math.atan2(x0 - x1, y1 - y0),
+					),
+				);
+			}
+			for (const s of [-1, 1]) {
+				const x = (s * span) / 2;
+
+				const a = -s * 0.14;
+				const y = m.topY + 0.023;
+				const wood = tint([0.84, 0.43, 0.107], s + 3, 0.09);
+				for (const k of [-1, 1]) {
+					const z = m.z + k * 0.028;
+					const jaw = bevel(x, y, z, 0.055, 0.192, 0.031, wood, 0.52, 0, 1, 0.006);
+					jaw.model = compose(mat4(), x, y, z, 0.055, 0.192, 0.031, a, 0, k * 0.09);
+					out.push(jaw);
+				}
+				out.push(
+					prop(
+						"cyl",
+						x,
+						y + 0.009,
+						m.z + 0.044,
+						0.005,
+						0.062,
+						0.005,
+						STEEL,
+						0.31,
+						0.9,
+						0,
+						a + HALF_PI,
+					),
+				);
+				for (const side of [-1, 1])
+					out.push(
+						prop(
+							"torus",
+							x + side * 0.028,
+							y + 0.009,
+							m.z,
+							0.023,
+							0.023,
+							0.023,
+							STEEL,
+							0.28,
+							1,
+							0,
+							0,
+							HALF_PI,
+						),
+					);
+			}
+			return out;
+		}
 		const y = m.topY + 0.004;
 		const len = m.w + 1.3;
-		out.push(prop("cyl", m.cx, y, m.z - 0.006, 0.0045, len, 0.0045, ROPE, 0.9, 0, 2, HALF_PI));
+		out.push(prop("cyl", m.cx, y, m.z - 0.006, 0.006, len, 0.006, ROPE, 0.9, 0, 2, HALF_PI));
 		for (const s of [-1, 1]) {
 			const x = m.cx + s * (m.w / 2 + 0.42);
 			const ph = m.topY + 0.3;
@@ -168,9 +239,9 @@ export function mountProps(mount: Mount, lay: Layout, m: MountInfo): Prop[] {
 						x,
 						y0 - 0.012,
 						z + s * 0.0025,
-						0.0075,
-						0.074,
-						0.013,
+						0.012,
+						0.112,
+						0.025,
 						wood,
 						0.7,
 						0,
@@ -188,9 +259,9 @@ export function mountProps(mount: Mount, lay: Layout, m: MountInfo): Prop[] {
 						x + s * 0.0022,
 						y0 - 0.0035,
 						z,
-						0.0085,
-						0.0085,
-						0.0085,
+						0.013,
+						0.013,
+						0.013,
 						STEEL,
 						0.35,
 						1,

@@ -113,7 +113,7 @@ uniform vec3 uWarp;
 uniform vec3 uWeft;
 uniform vec4 uMat;    // rough, spec, sheen, aniso
 uniform vec4 uMat2;   // trans, metal, bump, wrinkle
-uniform vec4 uMat3;   // sheen roughness, hem width (m), gold mending thread, -
+uniform vec4 uMat3;   // sheen roughness, hem width (m), gold mending thread, bounce fill
 uniform vec3 uSheenTint;
 uniform vec3 uThread;
 uniform float uA2C;
@@ -179,7 +179,24 @@ void main() {
 	vec2 nm = (wv.rg - 0.5) * 2.0 * bump;
 	vec4 wr = texture(uNoise, m * 1.7);
 	vec4 wr2 = texture(uNoise, m * 5.3 + 0.37);
-	nm += ((wr.rg - 0.5) * 1.1 + (wr2.ba - 0.5) * 0.5) * uMat2.w;
+	nm += ((wr.rg - 0.5) * 0.64 + (wr2.ba - 0.5) * 0.36) * uMat2.w;
+
+	// Bundles of yarn show up after the individual fibres have dropped
+	// below a pixel. Filter each direction separately on foreshortened folds.
+	float textile = 1.0 - step(0.5, uWeaveInfo.w);
+	vec2 pitch = vec2(isTwill ? 128.0 : 111.0, 97.0);
+	vec2 filtered = 1.0 - smoothstep(vec2(0.22),vec2(0.62),pitch*(abs(dm1)+abs(dm2)));
+	vec2 loom = m*pitch + 0.19*(wr.rg-0.5);
+	if(isTwill) loom.y += loom.x*0.65;
+	vec2 rib = cos(6.2831853*loom)*filtered;
+	float yarn = textile * (isSatin ? 0.25 : isVelvet ? 0.14 : 1.0);
+	nm += sin(6.2831853*loom)*filtered*(0.064*yarn);
+
+	// Smaller gathers running into a crease, smoothed out as tension rises.
+	float relaxed = textile*(1.0-smoothstep(0.18,0.8,vAux2.z));
+	float phase = m.x*39.0 + 2.4*sin(m.y*5.7+m.x*6.2) + 1.7*wr.r;
+	float biasFold = sin(phase)*0.072 + sin(phase*1.9+wr.g)*0.035;
+	nm += relaxed * vec2(biasFold, biasFold*0.29 + 0.026*sin(m.y*61.0+phase*0.4));
 
 	// water wicks unevenly along the yarns and pools in the valleys between them
 	float wetMask = 0.0, film = 0.0, tide = 0.0;
@@ -274,7 +291,7 @@ void main() {
 	}
 	if (!isLeather && !isMail) rough = clamp(rough + (0.5 - wv.b) * 0.18, 0.05, 1.0);
 	// slubs and uneven dye
-	albedo *= 0.9 + 0.2 * wr.b;
+	albedo *= (0.93 + 0.14 * wr.b) * (1.0 + yarn*(0.065*rib.x + 0.048*rib.y + 0.045*rib.x*rib.y));
 
 	// occlusion between the yarns, and in the macro folds (the front face's valleys)
 	float occ = (0.55 + 0.45 * wv.b) * (front ? 1.0 - vAux2.w * 0.62 : 1.0);
@@ -354,12 +371,12 @@ void main() {
 	float ngl = dot(Ng, L);
 	vec3 Ns = ngl >= 0.0 ? Ng : -Ng;
 	vec4 sc4 = uLightVP * vec4(vPos + Ns * 0.006 + L * 0.002, 1.0);
-	float sh = shadowAt(sc4, 1.6, 0.001 + 0.0012 * (1.0 - abs(ngl))) * cone;
+	float sh = mix(shadowAt(sc4, 1.6, 0.001 + 0.0012 * (1.0 - abs(ngl))), 1.0, uMat3.w) * cone;
 
 	vec3 dif = albedo * (1.0 - mtl);
 	vec3 hemi = mix(uGround, uSky, N.y * 0.5 + 0.5);
 	vec3 aoC = multiBounce(occ, albedo);
-	float foldDirect = mix(1.0, front ? 1.0 - vAux2.w * 0.62 : 1.0, 0.35);
+	float foldDirect = mix(1.0, front ? 1.0 - vAux2.w * 0.82 : 1.0, 0.58);
 
 	// dyed fibres carry their own colour round the terminator
 	float wrapK = 0.3 * (1.0 - mtl);

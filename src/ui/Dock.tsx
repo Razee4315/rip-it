@@ -31,7 +31,7 @@ function isFinePointer(): boolean {
 
 function toolHint(t: ToolId, desktop: boolean): string {
 	if (t === "hand" && desktop) {
-		return "Grab and pull — Right-click or Shift-drag to anchor a second hand.";
+		return "Pull to rip. Right-click or Shift-click to hold a second spot.";
 	}
 	return TOOLS[t].hint;
 }
@@ -138,7 +138,7 @@ export function Dock({
 								onTool(t);
 							}}
 						>
-							<ToolIcon tool={t} active={selected} size={22} />
+							<ToolIcon tool={t} />
 							<span className="tool__name" aria-hidden="true">
 								{TOOLS[t].name}
 							</span>

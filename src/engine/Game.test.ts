@@ -8,6 +8,7 @@ import { Cloth, DT, EV_CUT, EV_STRIDE, EV_TEAR } from "./cloth/Cloth";
 import { FABRICS } from "./cloth/fabrics";
 import { buildLayout } from "./cloth/layout";
 import { P_CONFETTI, P_FIBER, P_SPARK } from "./gfx/particles";
+import { invert, mul } from "./math";
 
 const audioMocks = new Map<string | symbol, ReturnType<typeof vi.fn>>();
 vi.mock("./audio/audio", () => ({
@@ -38,7 +39,10 @@ vi.mock("./gfx/Renderer", () => ({
 		dynamicProps: unknown[] = [];
 		recommendedTier = () => "medium" as const;
 		resize = vi.fn();
-		setCamera = vi.fn();
+		setCamera(view: Float32Array, proj: Float32Array) {
+			mul(this.vp, proj, view);
+			invert(this.invVp, this.vp);
+		}
 		setQuality = vi.fn();
 		setCloth = vi.fn();
 		setEnvironment = vi.fn();
@@ -451,6 +455,63 @@ describe("game controls", () => {
 		expect(c.grabs).toHaveLength(1);
 		window.dispatchEvent(Object.assign(new Event("keyup"), { key: "Shift" }));
 		expect(c.grabs).toHaveLength(0);
+	});
+
+	it("lifts the title linen on deliberate drags and restores the complete banner", () => {
+		game.resize(390, 844);
+		game.setInsets(63, 288);
+		game.load(titleLevel());
+		const c = game.cloth!;
+		expect(c.pin.filter(Boolean)).toHaveLength(2);
+		expect(c.tearCount).toBe(0);
+		pointer(canvas, "pointerdown", { clientX: 195, clientY: 330 });
+		const grip = c.grabs[0];
+		expect(grip).toBeDefined();
+		pointer(canvas, "pointermove", { clientX: 198, clientY: 333 });
+		expect(Math.abs(grip.tz - grip.sz)).toBeLessThan(0.005);
+		pointer(canvas, "pointermove", { clientX: 292, clientY: 675 });
+		expect(grip.tz - grip.sz).toBeGreaterThan(0.08);
+		for (let frame = 0; frame < 12; frame++) {
+			c.prepare(null);
+			for (let j = 8; j > 0; j--) c.substep(j);
+		}
+		expect(c.tearCount).toBeGreaterThan(0);
+		game.load(titleLevel());
+		expect(game.cloth?.tearCount).toBe(0);
+		expect(game.cloth?.grabs).toHaveLength(0);
+	});
+
+	it("can complete First Rip with a firm diagonal pointer drag", () => {
+		game.resize(1180, 740);
+		game.setInsets(80, 108);
+		game.load(LEVELS[0]);
+		const c = game.cloth!;
+		c.project(game.renderer.vp, 1180, 740);
+		const v = 14 * (c.cols + 1) + 15;
+		const x = c.scr[v * 2],
+			y = c.scr[v * 2 + 1];
+		vi.spyOn(performance, "now").mockReturnValue(0);
+		game.start();
+		pointer(canvas, "pointerdown", { clientX: x, clientY: y });
+		for (let frame = 1; frame <= 65; frame++) {
+			const t = Math.min(1, frame / 21);
+			pointer(canvas, "pointermove", { clientX: x + 370 * t, clientY: y + 210 * t });
+			tick(frame * (1000 / 60));
+		}
+		c.analyze(c.initialArea * 0.035);
+		expect(c.tearCount).toBeGreaterThan(0);
+		expect(c.pieces).toBeGreaterThanOrEqual(2);
+	});
+	it("centres picking in the space beside the studio drawer", () => {
+		game.resize(1200, 800);
+		game.load(sandboxLevel(DEFAULT_SANDBOX));
+		const c = game.cloth!;
+		game.setInsets(76, 124, 400);
+		c.project(game.renderer.vp, 1200, 800);
+		const middle = Math.floor(c.rows / 2) * (c.cols + 1) + Math.floor(c.cols / 2);
+		expect(Math.abs(c.scr[middle * 2] - 400)).toBeLessThan(32);
+		pointer(canvas, "pointerdown", { clientX: 400, clientY: 360 });
+		expect(c.grabs).toHaveLength(1);
 	});
 
 	it("rotation preserves the same cloth and its cuts", () => {

@@ -13,7 +13,7 @@ import {
 } from "@/game/progress";
 import type { LevelDef } from "@/game/types";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
-import { Wordmark } from "./Wordmark";
+import { WorldArt } from "./WorldArt";
 import { IconBack, IconLock, IconStar, IconTimer, ObjectiveIcon } from "./icons";
 
 type Props = {
@@ -70,9 +70,7 @@ export function Levels({ save, onBack, onPick }: Props) {
 				<button type="button" className="round" aria-label="Back" onClick={onBack}>
 					<IconBack size={22} />
 				</button>
-				<h1>
-					<Wordmark size={26} />
-				</h1>
+				<h1>Levels</h1>
 				<span className="chip chip--gold" aria-label={`${starsTotal} of ${TOTAL_STARS} stars`}>
 					<IconStar size={16} filled />
 					{starsTotal}
@@ -125,9 +123,7 @@ export function Levels({ save, onBack, onPick }: Props) {
 								className="world__art"
 								style={{ "--h1": w.hue[0], "--h2": w.hue[1] } as CSSProperties}
 							>
-								<span className="world__num" aria-hidden="true">
-									{w.n}
-								</span>
+								<WorldArt env={w.env} />
 								<div className="eyebrow" style={{ color: "rgba(255,255,255,.78)" }}>
 									World {w.n}
 								</div>

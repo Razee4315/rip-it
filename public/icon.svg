@@ -1,45 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- RIP IT! crisp 64x64 favicon (blur-free, ~88% viewBox fill, legible down to 16x16) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1d1926"/>
-      <stop offset="1" stop-color="#0c0b0f"/>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#45bdea"/>
+      <stop offset="1" stop-color="#123553"/>
     </linearGradient>
-    <linearGradient id="cloth" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ff6b45"/>
-      <stop offset="0.48" stop-color="#ff4824"/>
-      <stop offset="1" stop-color="#b81c10"/>
+    <linearGradient id="linen" x2=".2" y2="1">
+      <stop stop-color="#ff6050"/>
+      <stop offset=".6" stop-color="#ec2431"/>
+      <stop offset="1" stop-color="#b41029"/>
     </linearGradient>
-    <linearGradient id="seam" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff8de"/>
-      <stop offset="0.5" stop-color="#ffc954"/>
-      <stop offset="1" stop-color="#ff8a36"/>
+    <linearGradient id="bolt" x2="0" y2="1">
+      <stop stop-color="#fff595"/>
+      <stop offset=".55" stop-color="#ffd635"/>
+      <stop offset="1" stop-color="#ff9224"/>
     </linearGradient>
+    <path id="flag" d="M12 23Q62 36 116 23L112 103Q64 115 16 103Z"/>
+    <path id="rip" d="M69 14H93L67 54L85 50L38 119L55 73L39 76Z"/>
   </defs>
-
-  <!-- dark obsidian squircle (~88% of viewBox) -->
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#bg)" stroke="#312b3d" stroke-width="1.5"/>
-
-  <!-- glowing tear core behind cloth halves -->
-  <polygon points="24,10 35,10 41,54 30,54" fill="url(#seam)"/>
-
-  <!-- left torn cloth half -->
-  <path d="M 15 11 L 27 11 L 23 23 L 30 33 L 24 44 L 30 53 L 15 53 Q 10 53 10 48 L 10 16 Q 10 11 15 11 Z"
-        transform="translate(-1.5 0.5) rotate(-4 20 32)" fill="url(#cloth)"/>
-
-  <!-- right torn cloth half -->
-  <path d="M 35 11 L 49 11 Q 54 11 54 16 L 54 48 Q 54 53 49 53 L 38 53 L 32 44 L 38 33 L 31 23 Z"
-        transform="translate(1.5 -0.5) rotate(4 44 32)" fill="url(#cloth)"/>
-
-  <!-- crisp stitch accents -->
-  <g stroke="#fff1dc" stroke-width="2" stroke-linecap="round" opacity="0.9">
-    <line x1="14" y1="18" x2="14" y2="25"/>
-    <line x1="14" y1="39" x2="14" y2="46"/>
-    <line x1="50" y1="18" x2="50" y2="25"/>
-    <line x1="50" y1="39" x2="50" y2="46"/>
+  <rect width="128" height="128" fill="url(#sky)"/>
+  <g transform="rotate(-6 64 64)" stroke-linejoin="round">
+    <use href="#flag" y="5" fill="#102e4a"/>
+    <use href="#flag" fill="url(#linen)" stroke="#601428" stroke-width="3"/>
+    <path d="M18 31Q64 43 110 31L106 97Q64 108 22 97Z" stroke="#ffe7bf" stroke-width="2.5" stroke-dasharray="5 3" fill="none"/>
+    <use href="#rip" y="4" fill="#581626" stroke="#581626" stroke-width="6"/>
+    <use href="#rip" fill="url(#bolt)" stroke="#fff7da" stroke-width="3"/>
   </g>
-
-  <!-- bright snapping thread across the tear -->
-  <path d="M 24 27 Q 32 30 40 25" fill="none" stroke="#fff7e6" stroke-width="1.8" stroke-linecap="round"/>
-  <path d="M 26 41 Q 33 44 41 39" fill="none" stroke="#fff7e6" stroke-width="1.6" stroke-linecap="round"/>
 </svg>

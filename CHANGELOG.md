@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0 — 2026-12-13
+
+- Tear the new stitched linen title banner against an illustrated mountain backdrop. Re-hang it for another pull.
+- See more detail in the weave, folds, and hems, with updated lighting in the studio and backyard.
+- Pull fabric toward you as you drag. Smoother hand movement across frame rates and directional gusts make the cloth respond more naturally.
+- Explore four illustrated worlds and nine newly drawn tool icons. The level picker now keeps its buttons visible on small screens.
+- Keep the cloth in view while adjusting Free Play settings on desktop.
+
 ## 2.0.0 — 2026-12-07
 
 - **Cloth Physics & Tearing Overhaul:** Rebuilt the XPBD cloth solver at `DT = 1/480` with symmetric two-pass stretch/shear sweeps, isotropic cross-diagonals, resolution-independent signed-dihedral bending with crease memory, angle-weighted area-lumped vertex masses, unconditionally stable semi-implicit aerodynamics (with tangential drag so flags stream naturally and still-air glide), spatial-hash self-collision, and hardware capsule/box colliders.

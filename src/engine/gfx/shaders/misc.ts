@@ -376,6 +376,7 @@ in highp vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform highp vec2 uShake;
+uniform bool uValley;
 uniform vec4 uGrade;   // exposure, bloom, vignette, grain
 uniform vec3 uTint;
 uniform float uFade;   // 1 → black
@@ -442,7 +443,7 @@ void main() {
 	col *= uTint;
 	vec2 q = vUv - 0.5;
 	col *= 1.0 - uGrade.z * smoothstep(0.25, 1.05, dot(q, q) * 2.4);
-	col = agx(col * 2.0);
+	col = uValley ? pow(max(1.0-exp(-1.4*col),vec3(0.0)),vec3(1.0/2.2)) : agx(col * 2.0);
 	col += (h21(vUv * 1400.0 + fract(uTime) * 91.0) - 0.5) * uGrade.w;
 	// triangular dither of one 8-bit step hides banding in dark gradients
 	float t = fract(uTime * 7.31);

@@ -103,6 +103,11 @@ export class Wind {
 		let wz = this.bz * g * rip;
 		const tb = this.turb * (0.4 + g);
 		if (tb > 0) {
+			// A gust travelling along the sheet sheds alternating cross-stream
+			// eddies. Rotate them with the wind so a flag lifts in either direction.
+			const eddy = tb * 0.68 * Math.sin(along * 6.8 - t * 5.6 + y * 2.2);
+			wx -= this.dirZ * eddy;
+			wz += this.dirX * eddy;
 			wx += tb * Math.sin(y * 4.3 + t * 1.9 + z * 3.1) * Math.cos(x * 2.7 - t * 1.3);
 			wy += tb * 0.5 * Math.sin(x * 3.9 - t * 2.3 + z * 2.0);
 			wz += tb * Math.cos(x * 3.3 + t * 1.7) * Math.sin(y * 3.7 - t * 2.1);

@@ -1,66 +1,53 @@
-/**
- * RIP IT! v2.0 icon facade — powered by @phosphor-icons/react v2 (duotone/bold/fill)
- * with 2 bespoke 256×256 Phosphor-parity duotone SVGs for domain-specific mechanics
- * (firecracker & torn-cloth split).
- */
-import type { ToolId } from "@/engine/tools";
+export { ToolIcon } from "./ToolIcon";
 import type { Objective } from "@/game/types";
-import {
-	ArrowCounterClockwiseIcon,
-	ArrowLineDownIcon,
-	ArrowRightIcon,
-	CaretLeftIcon,
-	CheckIcon,
-	ClockCountdownIcon,
-	CoatHangerIcon,
-	CompassIcon,
-	DropHalfBottomIcon,
-	DropIcon,
-	EyeIcon,
-	EyeSlashIcon,
-	FanIcon,
-	FeatherIcon,
-	FireIcon,
-	FlameIcon,
-	GaugeIcon,
-	GearSixIcon,
-	HandGrabbingIcon,
-	HandHeartIcon,
-	HouseIcon,
-	type IconProps,
-	type IconWeight,
-	InfinityIcon,
-	InfoIcon,
-	KeyboardIcon,
-	KnifeIcon,
-	LockSimpleIcon,
-	MonitorIcon,
-	MusicNotesIcon,
-	NeedleIcon,
-	PaletteIcon,
-	PauseIcon,
-	PlanetIcon,
-	PlayIcon,
-	PushPinIcon,
-	PushPinSlashIcon,
-	ScissorsIcon,
-	SelectionIcon,
-	ShieldCheckIcon,
-	ShuffleIcon,
-	SlidersHorizontalIcon,
-	SparkleIcon,
-	SpeakerHighIcon,
-	SpeakerSlashIcon,
-	SquaresFourIcon,
-	StarIcon,
-	SwatchesIcon,
-	TimerIcon,
-	TrophyIcon,
-	VibrateIcon,
-	WavesIcon,
-	WindIcon,
-	XIcon,
-} from "@phosphor-icons/react";
+import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/ArrowCounterClockwise";
+import { ArrowLineDownIcon } from "@phosphor-icons/react/ArrowLineDown";
+import { ArrowRightIcon } from "@phosphor-icons/react/ArrowRight";
+import { CaretLeftIcon } from "@phosphor-icons/react/CaretLeft";
+import { CheckIcon } from "@phosphor-icons/react/Check";
+import { ClockCountdownIcon } from "@phosphor-icons/react/ClockCountdown";
+import { CoatHangerIcon } from "@phosphor-icons/react/CoatHanger";
+import { CompassIcon } from "@phosphor-icons/react/Compass";
+import { DropHalfBottomIcon } from "@phosphor-icons/react/DropHalfBottom";
+import { EyeIcon } from "@phosphor-icons/react/Eye";
+import { EyeSlashIcon } from "@phosphor-icons/react/EyeSlash";
+import { FeatherIcon } from "@phosphor-icons/react/Feather";
+import { FireIcon } from "@phosphor-icons/react/Fire";
+import { FlameIcon } from "@phosphor-icons/react/Flame";
+import { GaugeIcon } from "@phosphor-icons/react/Gauge";
+import { GearSixIcon } from "@phosphor-icons/react/GearSix";
+import { HandHeartIcon } from "@phosphor-icons/react/HandHeart";
+import { HouseIcon } from "@phosphor-icons/react/House";
+import { InfinityIcon } from "@phosphor-icons/react/Infinity";
+import { InfoIcon } from "@phosphor-icons/react/Info";
+import { KeyboardIcon } from "@phosphor-icons/react/Keyboard";
+import { LockSimpleIcon } from "@phosphor-icons/react/LockSimple";
+import { MonitorIcon } from "@phosphor-icons/react/Monitor";
+import { MusicNotesIcon } from "@phosphor-icons/react/MusicNotes";
+import { NeedleIcon } from "@phosphor-icons/react/Needle";
+import { PaletteIcon } from "@phosphor-icons/react/Palette";
+import { PauseIcon } from "@phosphor-icons/react/Pause";
+import { PlanetIcon } from "@phosphor-icons/react/Planet";
+import { PlayIcon } from "@phosphor-icons/react/Play";
+import { PushPinIcon } from "@phosphor-icons/react/PushPin";
+import { PushPinSlashIcon } from "@phosphor-icons/react/PushPinSlash";
+import { SelectionIcon } from "@phosphor-icons/react/Selection";
+import { ShieldCheckIcon } from "@phosphor-icons/react/ShieldCheck";
+import { ShuffleIcon } from "@phosphor-icons/react/Shuffle";
+import { SlidersHorizontalIcon } from "@phosphor-icons/react/SlidersHorizontal";
+import { SparkleIcon } from "@phosphor-icons/react/Sparkle";
+import { SpeakerHighIcon } from "@phosphor-icons/react/SpeakerHigh";
+import { SpeakerSlashIcon } from "@phosphor-icons/react/SpeakerSlash";
+import { SquaresFourIcon } from "@phosphor-icons/react/SquaresFour";
+import { StarIcon } from "@phosphor-icons/react/Star";
+import { SwatchesIcon } from "@phosphor-icons/react/Swatches";
+import { TimerIcon } from "@phosphor-icons/react/Timer";
+import { TrophyIcon } from "@phosphor-icons/react/Trophy";
+import { VibrateIcon } from "@phosphor-icons/react/Vibrate";
+import { WavesIcon } from "@phosphor-icons/react/Waves";
+import { WindIcon } from "@phosphor-icons/react/Wind";
+import { XIcon } from "@phosphor-icons/react/X";
+import type { IconProps, IconWeight } from "@phosphor-icons/react/dist/lib/types";
 import type { CSSProperties, ReactNode, SVGProps } from "react";
 
 export type GameIconProps = Omit<IconProps, "ref"> & {
@@ -109,33 +96,6 @@ function PhosphorCanvas({
 
 // ── tools ───────────────────────────────────────────────────────
 
-export const IconHand = ({ size = 24, active, weight, ...rest }: GameIconProps) => (
-	<HandGrabbingIcon
-		{...BASE_A11Y}
-		size={size}
-		weight={weight ?? (active ? "fill" : "duotone")}
-		{...rest}
-	/>
-);
-
-export const IconScissors = ({ size = 24, active, weight, ...rest }: GameIconProps) => (
-	<ScissorsIcon
-		{...BASE_A11Y}
-		size={size}
-		weight={weight ?? (active ? "bold" : "duotone")}
-		{...rest}
-	/>
-);
-
-export const IconBlade = ({ size = 24, active, weight, ...rest }: GameIconProps) => (
-	<KnifeIcon
-		{...BASE_A11Y}
-		size={size}
-		weight={weight ?? (active ? "fill" : "duotone")}
-		{...rest}
-	/>
-);
-
 export const IconTorch = ({ size = 24, active, weight, ...rest }: GameIconProps) => (
 	<FlameIcon
 		{...BASE_A11Y}
@@ -144,57 +104,6 @@ export const IconTorch = ({ size = 24, active, weight, ...rest }: GameIconProps)
 		{...rest}
 	/>
 );
-
-export const IconWater = ({ size = 24, active, weight, ...rest }: GameIconProps) => (
-	<DropIcon {...BASE_A11Y} size={size} weight={weight ?? (active ? "fill" : "duotone")} {...rest} />
-);
-
-/** Bespoke Phosphor-parity firecracker on 256×256 grid (16px stroke + 0.2 duotone layer). */
-export const IconCracker = ({
-	size = 24,
-	active,
-	weight,
-	color = "currentColor",
-	...rest
-}: BespokeProps) => {
-	const w = weight ?? (active ? "fill" : "duotone");
-	const filled = w === "fill";
-	const duotone = w === "duotone";
-	const sw = w === "bold" ? 20 : 16;
-	return (
-		<PhosphorCanvas size={size} color={color} strokeWidth={sw} {...rest}>
-			<g transform="rotate(-32 104 156)">
-				{(duotone || filled) && (
-					<rect
-						x="68"
-						y="94"
-						width="72"
-						height="124"
-						rx="16"
-						fill={color}
-						fillOpacity={filled ? 0.92 : 0.2}
-						stroke="none"
-					/>
-				)}
-				<rect x="68" y="94" width="72" height="124" rx="16" />
-				{!filled && (
-					<>
-						<line x1="68" y1="138" x2="140" y2="124" />
-						<line x1="68" y1="178" x2="140" y2="164" />
-					</>
-				)}
-			</g>
-			{/* curved fuse */}
-			<path d="M 134 94 C 142 66, 164 56, 184 62" />
-			{/* crisp 4-point spark star */}
-			<path
-				d="M 204 32 L 204 52 M 204 84 L 204 100 M 174 68 L 188 68 M 220 68 L 236 68"
-				strokeWidth={sw}
-			/>
-			<circle cx="204" cy="68" r="8" fill={color} stroke="none" />
-		</PhosphorCanvas>
-	);
-};
 
 export const IconPin = ({ size = 24, active, weight, ...rest }: GameIconProps) => (
 	<PushPinIcon
@@ -213,39 +122,6 @@ export const IconNeedle = ({ size = 24, active, weight, ...rest }: GameIconProps
 		{...rest}
 	/>
 );
-
-export const IconBlower = ({ size = 24, active, weight, ...rest }: GameIconProps) => (
-	<FanIcon {...BASE_A11Y} size={size} weight={weight ?? (active ? "fill" : "duotone")} {...rest} />
-);
-
-const TOOL_ICONS: Record<ToolId, (p: GameIconProps) => JSX.Element> = {
-	hand: IconHand,
-	scissors: IconScissors,
-	blade: IconBlade,
-	torch: IconTorch,
-	water: IconWater,
-	cracker: IconCracker,
-	pin: IconPin,
-	needle: IconNeedle,
-	blower: IconBlower,
-};
-
-export function ToolIcon({
-	tool,
-	size = 24,
-	active = false,
-	className,
-	style,
-}: {
-	tool: ToolId;
-	size?: number;
-	active?: boolean;
-	className?: string;
-	style?: CSSProperties;
-}) {
-	const C = TOOL_ICONS[tool];
-	return <C size={size} active={active} className={className} style={style} />;
-}
 
 // ── interface & chrome ──────────────────────────────────────────
 

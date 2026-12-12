@@ -58,7 +58,7 @@ export function Hud({
 		const placeName = PLACES.find((p) => p.id === level.env)?.name ?? "Studio";
 		const pieces = Math.max(1, hud.pieces || 1);
 		return (
-			<header className="hud">
+			<header className={sheetOpen ? "hud hud--shifted" : "hud"}>
 				<div className="hud__left">
 					<button
 						type="button"
@@ -177,7 +177,8 @@ export function Hud({
 					<span className="goal__text">
 						<span className="goal__top">
 							<span className="goal__meta">
-								{level.world}–{level.n} · {level.name} · {fabricName}
+								{level.world}–{level.n} · {level.name}
+								<span className="goal__fabric"> · {fabricName}</span>
 							</span>
 							<span className="pace" aria-label={`${paceStars} of 3 star pace`}>
 								{[1, 2, 3].map((i) => {

@@ -1,8 +1,9 @@
+import { hash01 } from "../math";
 /**
  * Everything dyed, printed or stitched onto a cloth, painted into one canvas.
  * The renderer multiplies this over the woven thread colours.
  */
-import { hash01 } from "../math";
+import { paintBanner } from "./banner";
 
 export type ShapeKind = "heart" | "star" | "circle" | "diamond" | "shield";
 
@@ -21,6 +22,7 @@ export type Pattern =
 export type PrintSpec = {
 	/** overall dye, multiplied with the thread colour */
 	base?: string;
+	banner?: boolean;
 	pattern?: Pattern;
 	emblem?: {
 		shape: Shape;
@@ -122,14 +124,38 @@ export function drawPrint(spec: PrintSpec, clothW: number, clothH: number): HTML
 	ctx.fillStyle = spec.base ?? "#ffffff";
 	ctx.fillRect(0, 0, W, H);
 
+	if (spec.banner) paintBanner(ctx, W, H);
 	const p = spec.pattern;
 	if (p) {
 		if (p.kind === "gingham") {
 			const c = (p.cell ?? 0.085) * ppm;
 			ctx.fillStyle = p.color;
-			ctx.globalAlpha = 0.55;
-			for (let x = -c / 2; x < W; x += c * 2) ctx.fillRect(x, 0, c, H);
-			for (let y = -c / 2; y < H; y += c * 2) ctx.fillRect(0, y, W, c);
+			// Broad checks with fine dyed guard threads on either side.
+			const bands = (length: number, horizontal: boolean) => {
+				const stripe = (at: number, thickness: number) => {
+					if (horizontal) ctx.fillRect(0, at, W, thickness);
+					else ctx.fillRect(at, 0, thickness, H);
+				};
+				for (let d = -c / 2; d < length; d += c * 2) {
+					ctx.globalAlpha = 0.59;
+					stripe(d, c);
+					ctx.globalAlpha = 0.38;
+					stripe(d - c * 0.11, c * 0.045);
+					stripe(d + c * 1.065, c * 0.045);
+				}
+			};
+			bands(W, false);
+			bands(H, true);
+			// Woven borders on both ends of the towel.
+			for (const end of [0, H]) {
+				ctx.save();
+				ctx.translate(0, end);
+				if (end) ctx.scale(1, -1);
+				ctx.globalAlpha = 0.95;
+				ctx.fillRect(0, 0, W, c * 0.52);
+				ctx.fillRect(0, c * 0.61, W, c * 0.065);
+				ctx.restore();
+			}
 			ctx.globalAlpha = 1;
 		} else if (p.kind === "stripes") {
 			const c = (p.cell ?? 0.07) * ppm;

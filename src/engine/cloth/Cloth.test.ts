@@ -162,7 +162,7 @@ function haul(c: Cloth, left: Grab, right: Grab, steps: number, done: () => bool
 
 /** The opening towel: hung from three pegs, grabbed in the middle and hauled right and down. */
 function towelPull(id: keyof typeof FABRICS, steps: number, done: (c: Cloth) => boolean) {
-	const c = make(FABRICS[id], 31, 21, { kind: "line", pegs: 3 }, 31 * 0.042, 21 * 0.042);
+	const c = make(FABRICS[id], 31, 21, LEVELS[0].cloth.mount, 31 * 0.042, 21 * 0.042);
 	c.settle(1.1, null);
 	const p = 14 * 32 + 15;
 	const g = c.grab(c.pos[p * 3], c.pos[p * 3 + 1], c.pos[p * 3 + 2], 0.088);
@@ -502,6 +502,22 @@ describe("cloth behaviour", () => {
 		}
 	});
 
+	it("turns travelling crosswinds with the wind heading and keeps still air still", () => {
+		const sample = (heading: number, turb: number) => {
+			const wind = new Wind();
+			wind.setDirection(heading);
+			wind.set(0, 0, 0, 0.4, turb);
+			wind.update(0.1);
+			const out = new Float32Array(3);
+			wind.base(0, 0, 0, out);
+			return out;
+		};
+		expect([...sample(90, 0)]).toEqual([0, 0, 0]);
+		const front = sample(90, 0.6);
+		const back = sample(270, 0.6);
+		expect(Math.abs(front[0] - back[0])).toBeGreaterThan(0.1);
+		expect(front[1]).toBeCloseTo(back[1]);
+	});
 	it("wind alone never starts a rip, whatever the mount", () => {
 		const mounts: Mount[] = [
 			{ kind: "rod", clips: 7, gather: 0.86 },
@@ -545,8 +561,28 @@ describe("cloth behaviour", () => {
 		}
 	});
 
+	it("interpolates the same pull at 30 Hz and 60 Hz without a first-step jolt", () => {
+		const simulate = (steps: number) => {
+			const c = make();
+			const grip = c.grab(0, 0.88, 0, 0.09)!;
+			for (let frame = 0; frame < 48; frame += steps) {
+				grip.tx = grip.sx + (frame + steps) * 0.0006;
+				grip.tz = grip.sz + (frame + steps) * 0.00025;
+				c.prepare(null);
+				for (let j = 0; j < steps; j++) {
+					c.substep(steps - j);
+					expect(grip.lx).toBeCloseTo(grip.sx + (frame + j + 1) * 0.0006, 8);
+				}
+			}
+			expect(grip.pulling).toBe(false);
+			expect(c.tearCount).toBe(0);
+			return grip.speed;
+		};
+		expect(simulate(16)).toBeCloseTo(simulate(8), 6);
+	});
+
 	it("the opening towel can be torn into two substantial pieces", () => {
-		const c = make(FABRICS.cotton, 31, 21, { kind: "line", pegs: 3 }, 31 * 0.042, 21 * 0.042);
+		const c = make(FABRICS.cotton, 31, 21, LEVELS[0].cloth.mount, 31 * 0.042, 21 * 0.042);
 		c.settle(1.1, null);
 		const p = 14 * 32 + 15;
 		const g = c.grab(c.pos[p * 3], c.pos[p * 3 + 1], c.pos[p * 3 + 2], 0.088);

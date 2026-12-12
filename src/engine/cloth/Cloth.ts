@@ -1539,8 +1539,9 @@ export class Cloth {
 		this.listTopo = this.topoVersion;
 	}
 
-	/** Advance one fixed substep. */
-	substep() {
+	/** Spread the latest pointer sample across a frame's remaining substeps.
+	 * This preserves the actual speed of a pull at both 30 and 60 Hz. */
+	substep(handStepsLeft = 1) {
 		if (this.listTopo !== this.topoVersion) this.rebuildLists();
 		const dt = DT;
 		const { pos, prev, vel, acc, im, alive } = this;
@@ -1580,7 +1581,7 @@ export class Cloth {
 			pos[i + 2] += vz * dt;
 		}
 
-		if (this.grabs.length) this.hands(dt);
+		if (this.grabs.length) this.hands(dt, Math.max(1, handStepsLeft));
 		this.solveStretch();
 		const every = Math.max(1, this.bendEvery | 0);
 		if (this.bendOn && this.stepN % every === 0) this.solveBending(every);
@@ -1723,20 +1724,20 @@ export class Cloth {
 	 * `pullThreshold`) the grip is soft and lag-free and never rips anything; once the cloth
 	 * goes taut the force ramps up to `handForce`, with a bonus for a fast yank.
 	 */
-	private hands(dt: number) {
+	private hands(dt: number, remaining: number) {
 		const { pos, im, alive } = this;
 		const d0 = Math.max(1e-3, this.pullThreshold);
 		const H = this.handForce;
 		const kSp = this.kSpeed;
 		for (let gi = 0; gi < this.grabs.length; gi++) {
 			const g = this.grabs[gi];
-			const hx = g.tx - g.lx,
-				hy = g.ty - g.ly,
-				hz = g.tz - g.lz;
+			const hx = (g.tx - g.lx) / remaining,
+				hy = (g.ty - g.ly) / remaining,
+				hz = (g.tz - g.lz) / remaining;
 			g.speed += (Math.sqrt(hx * hx + hy * hy + hz * hz) / dt - g.speed) * kSp;
-			g.lx = g.tx;
-			g.ly = g.ty;
-			g.lz = g.tz;
+			g.lx += hx;
+			g.ly += hy;
+			g.lz += hz;
 			// weighted centre of the patch, and of where the hand wants it
 			let sw = 0,
 				px = 0,
@@ -1765,9 +1766,9 @@ export class Cloth {
 			px /= sw;
 			py /= sw;
 			pz /= sw;
-			const lx = g.tx + ox / sw - px,
-				ly = g.ty + oy / sw - py,
-				lz = g.tz + oz / sw - pz;
+			const lx = g.lx + ox / sw - px,
+				ly = g.ly + oy / sw - py,
+				lz = g.lz + oz / sw - pz;
 			const d = Math.sqrt(lx * lx + ly * ly + lz * lz);
 			const F =
 				d <= d0
@@ -1789,9 +1790,9 @@ export class Cloth {
 					g.off[k3 + 1] += (0.6 * (pos[i + 1] - py) - g.off[k3 + 1]) * relax;
 					g.off[k3 + 2] += (0.6 * (pos[i + 2] - pz) - g.off[k3 + 2]) * relax;
 				}
-				const dx = g.tx + g.off[k3] - pos[i],
-					dy = g.ty + g.off[k3 + 1] - pos[i + 1],
-					dz = g.tz + g.off[k3 + 2] - pos[i + 2];
+				const dx = g.lx + g.off[k3] - pos[i],
+					dy = g.ly + g.off[k3 + 1] - pos[i + 1],
+					dz = g.lz + g.off[k3 + 2] - pos[i + 2];
 				const u = Math.sqrt(dx * dx + dy * dy + dz * dz);
 				if (u < 1e-7) continue;
 				let step = fdt2 * g.wgt[k] * im[p];
@@ -1802,9 +1803,9 @@ export class Cloth {
 				pos[i + 2] += dz * s;
 			}
 			g.strain = d;
-			const mx = g.tx - g.sx,
-				my = g.ty - g.sy,
-				mz = g.tz - g.sz;
+			const mx = g.lx - g.sx,
+				my = g.ly - g.sy,
+				mz = g.lz - g.sz;
 			g.pulling = d > d0 && mx * mx + my * my + mz * mz > d0 * d0;
 		}
 	}

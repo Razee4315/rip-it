@@ -11,7 +11,7 @@
 
 ## What is this?
 
-A square of fabric hangs in front of you, and you get to do the thing everyone secretly wants to do: rip it apart.
+Even the title is a piece of linen you can tear. A square of fabric hangs in front of you, and you get to do the thing everyone secretly wants to do: rip it apart.
 
 The cloth is a real 3D simulation. It hangs in pleats, billows in the wind and casts a shadow on the wall behind it. Pull hard enough and it tears, and the tear runs the way a tear in real fabric runs: along the threads, from the weakest point, faster the harder you pull. Denim laughs at bare hands until you snip a notch in its edge. Paper rips dead straight. Latex stretches to three times its length and then snaps.
 
@@ -92,7 +92,7 @@ npx tauri icon design/icon.svg --output src-tauri/icons
 
 Hold to grab, then pull firmly to rip. Small movements are safe. Enable **Gentle controls** in Settings for a larger movement allowance. **Reduce flashes & motion** disables camera shake and full-screen flashes. **Reset all settings** restores the defaults without clearing stars.
 
-Every fresh cloth starts in still air and rests until you interact. Wind stays at **0** unless you raise it in Sandbox; try **0.5 m/s** for a gentle breeze. Tearing never freezes the simulation or shakes the camera. Slow motion is only enabled by the Sandbox switch. Menus and sandbox settings pause play. Rotating your device preserves the current cloth.
+Every fresh cloth starts in still air and rests until you interact. Wind stays at **0** unless you raise it in Sandbox; try **0.5 m/s** for a gentle breeze. Tearing never freezes the simulation or shakes the camera. Slow motion is only enabled by the Sandbox switch. Menus pause play. The Free Play drawer lets you adjust the simulation live. Rotating your device preserves the current cloth.
 
 Pause shows only Resume, Restart, Levels, and Settings. Settings are grouped into Play, Audio, and Graphics. Audio has a volume control, separate ambient sounds, and optional soft procedural music (off by default).
 
@@ -104,7 +104,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release changes.
 
 Tauri 2, React 18, TypeScript, Vite. No game engine and no image or sound files: every texture, backdrop and sound effect is generated in code.
 
-- **Cloth**: an XPBD solver over a triangle mesh, 720 small steps a second. Tearing works by splitting mesh points so neighbouring triangles stop sharing them, which is why a tear opens across the direction of stress and keeps running from its tip. Scissors slide mesh points onto the blade's path, so cuts are straight at any angle instead of following the grid.
+- **Cloth**: an XPBD solver over a triangle mesh, 480 small steps a second. Pointer motion is interpolated across those steps so a pull feels consistent at different frame rates. Tearing works by splitting mesh points so neighbouring triangles stop sharing them, which is why a tear opens across the direction of stress and keeps running from its tip. Scissors slide mesh points onto the blade's path, so cuts are straight at any angle instead of following the grid.
 - **Rendering**: WebGL 2. Each fabric has its own procedural weave (plain, twill, satin, velvet pile, leather grain, paper fibre, ring mail) with normal mapping, sheen, translucency and a real shadow map. Fire eats the cloth with a glowing ember edge. HDR with bloom, then filmic tone mapping.
 - **Sound**: synthesised live with Web Audio. A rip is built from tiny grains of noise fired per broken fibre, so it follows the tear itself.
 - **Battery**: the game drops to 30 fps when nothing is happening, stops entirely in the background, and steps its own graphics quality down on devices that struggle.

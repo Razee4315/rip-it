@@ -104,7 +104,7 @@ export function IntroCard({
 						const l = limited[t];
 						return (
 							<span className="kit__tool" key={t} title={`${TOOLS[t].name} · ${TOOLS[t].hint}`}>
-								<ToolIcon tool={t} size={22} />
+								<ToolIcon tool={t} size={28} />
 								<span className="kit__name">{TOOLS[t].name}</span>
 								{l !== undefined && (
 									<span className="tool__left">{TOOLS[t].unit === "seconds" ? `${l}s` : l}</span>

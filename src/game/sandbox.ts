@@ -12,7 +12,7 @@ export type MountId = "rod" | "line" | "corners" | "pole" | "frame" | "batten";
 
 export const MOUNTS: { id: MountId; name: string; mount: Mount }[] = [
 	{ id: "rod", name: "Curtain rod", mount: { kind: "rod", clips: 9, gather: 0.86 } },
-	{ id: "line", name: "Washing line", mount: { kind: "line", pegs: 4 } },
+	{ id: "line", name: "Washing line", mount: { kind: "line", pegs: 4, gather: 0.974 } },
 	{ id: "corners", name: "Two corners", mount: { kind: "corners", gather: 0.93 } },
 	{ id: "pole", name: "Flagpole", mount: { kind: "pole" } },
 	{ id: "frame", name: "Frame", mount: { kind: "frame" } },
@@ -230,18 +230,14 @@ export function titleLevel(): LevelDef {
 		n: 0,
 		name: "RIP IT!",
 		brief: "",
-		env: "studio",
+		env: "backyard",
 		cloth: {
 			fabric: "linen",
-			w: 1.5,
-			h: 0.8,
-			tall: { w: 1.0, h: 0.72 },
-			mount: { kind: "batten" },
-			dye: "#f3ead8",
-			print: {
-				text: { str: "RIP IT!", color: "#141217", size: 0.27, cy: 0.44, sub: "TEAR · CUT · BURN" },
-				hem: "#e0452c",
-			},
+			w: 1.68,
+			h: 0.756,
+			tall: { w: 1.26, h: 0.714 },
+			mount: { kind: "line", pegs: 2, gather: 0.985, banner: true },
+			print: { banner: true, base: "#eb1e2c" },
 			gap: 0.5,
 		},
 		tools: ["hand"],

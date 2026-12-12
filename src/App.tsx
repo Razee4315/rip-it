@@ -66,11 +66,12 @@ function readSafeArea() {
 	return out;
 }
 
-/** Wait for the display face so the banner's printed logo is drawn in it. */
+/** Preload the UI and the type used by printed level goals. */
 function fontsReady(): Promise<unknown> {
 	if (!document.fonts?.load) return Promise.resolve();
 	const wait = Promise.all([
 		document.fonts.load('400 96px "Anton"'),
+		document.fonts.load('400 44px "Lilita One"'),
 		document.fonts.load('600 16px "Outfit Variable"'),
 	]);
 	const timeout = new Promise((r) => setTimeout(r, 1800));
@@ -241,15 +242,25 @@ export default function App() {
 			if (screen === "play") {
 				const top = document.querySelector(".hud")?.getBoundingClientRect().bottom ?? 66 + safe.top;
 				const bottom = document.querySelector(".dock__row")?.getBoundingClientRect().top;
-				g.setInsets(top + 12, bottom === undefined ? 100 + safe.bottom : view.h - bottom + 12);
+				const right =
+					document.querySelector(".dock--shifted")?.getBoundingClientRect().right ?? view.w;
+				g.setInsets(
+					top + 12,
+					bottom === undefined ? 100 + safe.bottom : view.h - bottom + 12,
+					view.w - right,
+				);
 			} else {
 				const top = document.querySelector(".title__main")?.getBoundingClientRect().top;
-				g.setInsets(14 + safe.top, top === undefined ? view.h * 0.4 : view.h - top + 24);
+				const margin = Math.min(80, view.h * 0.075);
+				g.setInsets(
+					margin + safe.top,
+					top === undefined ? view.h * 0.4 : view.h - top + margin * 0.55,
+				);
 			}
 		};
 		update();
 		const observer = new ResizeObserver(update);
-		for (const el of document.querySelectorAll(".hud, .dock__row, .title__main"))
+		for (const el of document.querySelectorAll(".hud, .dock, .dock__row, .title__main"))
 			observer.observe(el);
 		return () => observer.disconnect();
 	}, [screen, view, toolCount, sheet]);
@@ -307,6 +318,7 @@ export default function App() {
 		g.load(titleLevel());
 		setHud(BLANK_HUD);
 		setLevel(null);
+		setTool(g.tool);
 		setScreen("title");
 	}, []);
 

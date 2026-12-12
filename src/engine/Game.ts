@@ -20,11 +20,11 @@ import {
 	PIN_USER,
 } from "./cloth/Cloth";
 import { type Fabric, getFabric } from "./cloth/fabrics";
-import { type Mount, buildLayout } from "./cloth/layout";
+import { type Mount, bannerCord, buildLayout } from "./cloth/layout";
 import { Wind } from "./cloth/wind";
 import { type Frame, type Prop, QUALITY, Renderer } from "./gfx/Renderer";
 import { paintArt } from "./gfx/art";
-import { ENVS, type EnvDef } from "./gfx/environments";
+import { ENVS, type EnvDef, TITLE_ENV } from "./gfx/environments";
 import { hexToLinear } from "./gfx/gl";
 import { artProps, crackerProps, mountProps, pinProps } from "./gfx/hardware";
 import {
@@ -85,8 +85,6 @@ type Ptr = {
 	plx: number;
 	ply: number;
 	plz: number;
-	/** un-peeled drag target Z so 3D peel bias tracks active strain cleanly */
-	baseTz: number;
 	cut: boolean;
 };
 
@@ -129,6 +127,7 @@ export class Game {
 	private rectTop = 0;
 	private insetTop = 64;
 	private insetBottom = 104;
+	private insetRight = 0;
 	private portrait = false;
 	private view = mat4();
 	private proj = mat4();
@@ -382,10 +381,16 @@ export class Game {
 	}
 
 	/** Screen space the UI covers (px): the cloth is framed between the two. */
-	setInsets(top: number, bottom: number) {
-		if (Math.abs(top - this.insetTop) < 2 && Math.abs(bottom - this.insetBottom) < 2) return;
+	setInsets(top: number, bottom: number, right = 0) {
+		if (
+			Math.abs(top - this.insetTop) < 2 &&
+			Math.abs(bottom - this.insetBottom) < 2 &&
+			Math.abs(right - this.insetRight) < 2
+		)
+			return;
 		this.insetTop = top;
 		this.insetBottom = bottom;
+		this.insetRight = right;
 		this.frameCamera();
 	}
 
@@ -431,7 +436,7 @@ export class Game {
 	load(level: LevelDef, fadeIn = true) {
 		this.releaseAll();
 		this.level = level;
-		const env = ENVS[level.env];
+		const env = level.id === "title" ? TITLE_ENV : ENVS[level.env];
 		this.env = env;
 		const def = level.cloth;
 		const fabric = getFabric(def.fabric);
@@ -656,18 +661,20 @@ export class Game {
 		const mount = this.level?.cloth.mount.kind;
 		const isTitle = this.level?.id === "title";
 		const top = this.topY + (mount === "rod" || mount === "batten" ? 0.18 : 0.14);
-		const bottom = isTitle ? 0.28 : -0.06;
+		const bottom = isTitle ? 0.32 : -0.06;
 		const a = 1 - (2 * this.insetTop) / H,
 			b = 1 - (2 * this.insetBottom) / H;
 		let hh = (top - bottom) / Math.max(0.5, a + b);
-		const side = isTitle ? 0.1 : mount === "line" ? 0.2 : mount === "pole" ? 0.22 : 0.16;
-		hh = Math.max(hh, (this.clothW / 2 + side) / aspect);
+		const side = isTitle ? 0.055 : mount === "line" ? 0.2 : mount === "pole" ? 0.22 : 0.16;
+		hh = Math.max(hh, ((this.clothW / 2 + side) * H) / Math.max(W * 0.45, W - this.insetRight));
 		const yc = (top + bottom) / 2 + ((this.insetTop - this.insetBottom) / H) * hh;
 		const dist = hh / Math.tan(FOV / 2);
 		const cx = mount === "pole" ? -0.02 : 0;
 		this.camPos = [cx, yc + hh * (isTitle ? 0.1 : 0.16), dist];
 		lookAt(this.view, this.camPos, [cx, yc, 0], [0, 1, 0]);
 		perspective(this.proj, FOV, aspect, 0.2, 40);
+		// Off-axis projection keeps the grab ray aligned while the drawer is open.
+		this.proj[8] = this.insetRight / W;
 		const fx = cx - this.camPos[0],
 			fy = yc - this.camPos[1],
 			fz = -this.camPos[2];
@@ -734,7 +741,7 @@ export class Game {
 				this.heldTools(simDt);
 				if (this.clothAwake) {
 					cloth.prepare(this.wind);
-					for (let s = 0; s < steps; s++) cloth.substep();
+					for (let s = 0; s < steps; s++) cloth.substep(steps - s);
 					cloth.updateNormals();
 					cloth.updateState(simDt);
 				}
@@ -874,7 +881,6 @@ export class Game {
 				plx: 0,
 				ply: 0,
 				plz: 0,
-				baseTz: 0,
 				cut: false,
 			};
 			this.ptrs.set(e.pointerId, p);
@@ -1259,7 +1265,7 @@ export class Game {
 					p.plx = got.hx;
 					p.ply = got.hy;
 					p.plz = got.hz;
-					p.baseTz = got.hz;
+					if (this.level?.id === "title") this.started = true;
 					this.lastActionPan = this.panAt(got.hx);
 					this.fx(6, "low");
 				}
@@ -1324,24 +1330,37 @@ export class Game {
 		}
 	}
 
+	/** Pick a point along the pointer ray. Lift loose folds toward the player
+	 * as the hand travels, then add a smaller lift when the fabric resists.
+	 * A stationary hold or motion inside the safe radius adds no force. */
+	private updateGrip(p: Ptr, grab: Grab) {
+		const r = this.rayBuf;
+		this.ray(p.x, p.y, r);
+		const f = this.camFwd;
+		const den = r[3] * f[0] + r[4] * f[1] + r[5] * f[2];
+		if (Math.abs(den) < 1e-5) return;
+		const t = ((p.plx - r[0]) * f[0] + (p.ply - r[1]) * f[1] + (p.plz - r[2]) * f[2]) / den;
+		const travel = Math.hypot(
+			r[0] + r[3] * t - p.plx,
+			r[1] + r[4] * t - p.ply,
+			r[2] + r[5] * t - p.plz,
+		);
+		const slack = this.cloth?.pullThreshold ?? 0.045;
+		const lift = clamp((travel - slack) / 0.24, 0, 1);
+		const depth = lift * lift * (3 - 2 * lift) * (0.105 + Math.min(0.065, grab.strain * 0.28));
+		const reach = t - depth;
+		grab.tx = r[0] + r[3] * reach;
+		grab.ty = Math.max(0.02, r[1] + r[4] * reach);
+		grab.tz = r[2] + r[5] * reach;
+	}
+
 	private toolMove(p: Ptr) {
 		const c = this.cloth;
 		if (!c) return;
 		switch (this.tool) {
 			case "hand": {
 				if (!p.grab) break;
-				// drag in the plane facing the camera through the point first grabbed
-				const r = this.rayBuf;
-				this.ray(p.x, p.y, r);
-				const f = this.camFwd;
-				const den = r[3] * f[0] + r[4] * f[1] + r[5] * f[2];
-				if (Math.abs(den) < 1e-5) break;
-				const t = ((p.plx - r[0]) * f[0] + (p.ply - r[1]) * f[1] + (p.plz - r[2]) * f[2]) / den;
-				const peel = p.grab.strain > 0.04 ? Math.min(0.14, (p.grab.strain - 0.04) * 0.55) : 0;
-				p.grab.tx = r[0] + r[3] * t;
-				p.grab.ty = Math.max(0.02, r[1] + r[4] * t);
-				p.baseTz = r[2] + r[5] * t;
-				p.grab.tz = p.baseTz + peel;
+				this.updateGrip(p, p.grab);
 				this.lastActionPan = this.panAt(p.grab.tx);
 				break;
 			}
@@ -1578,8 +1597,7 @@ export class Game {
 		if (this.anchor) sampleGrab(this.anchor.grab);
 		for (const p of this.ptrs.values()) {
 			if (p.grab) {
-				const peel = p.grab.strain > 0.04 ? Math.min(0.14, (p.grab.strain - 0.04) * 0.55) : 0;
-				p.grab.tz = p.baseTz + peel;
+				if (p.moved) this.updateGrip(p, p.grab);
 				sampleGrab(p.grab);
 				continue;
 			}
@@ -2729,6 +2747,18 @@ function mountColliders(mount: Mount, topY: number, w: number, h: number): Colli
 		];
 	}
 	if (mount.kind === "line") {
+		if (mount.banner) {
+			return bannerCord((w - 2 * CELL) * (mount.gather ?? 1)).map(({ x0, y0, x1, y1, z, r }) => ({
+				kind: "capsule",
+				ax: x0,
+				ay: topY + y0,
+				az: z,
+				bx: x1,
+				by: topY + y1,
+				bz: z,
+				r,
+			}));
+		}
 		const postX = w / 2 + 0.42;
 		const ph = topY + 0.3;
 		return [
@@ -2740,7 +2770,7 @@ function mountColliders(mount: Mount, topY: number, w: number, h: number): Colli
 				bx: postX,
 				by: topY + 0.004,
 				bz: -0.006,
-				r: 0.0045,
+				r: 0.006,
 			},
 			{ kind: "capsule", ax: -postX, ay: 0, az: -0.006, bx: -postX, by: ph, bz: -0.006, r: 0.038 },
 			{ kind: "capsule", ax: postX, ay: 0, az: -0.006, bx: postX, by: ph, bz: -0.006, r: 0.038 },

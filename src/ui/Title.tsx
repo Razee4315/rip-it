@@ -1,9 +1,7 @@
 import { audio } from "@/engine/audio/audio";
 import { TOTAL_STARS } from "@/game/progress";
-import { Wordmark } from "./Wordmark";
 import {
 	IconGrid,
-	IconHand,
 	IconInfinity,
 	IconPlay,
 	IconRestart,
@@ -48,15 +46,11 @@ export function Title({
 }: Props) {
 	return (
 		<div className="title">
-			<div
-				style={{
-					position: "absolute",
-					top: "calc(18px + var(--safe-t))",
-					left: "calc(18px + var(--safe-l))",
-					pointerEvents: "none",
-				}}
-			>
-				<Wordmark size={24} animated />
+			<h1 className="title__name">RIP IT!</h1>
+			<div className="title__stars" aria-label={`${stars} of ${TOTAL_STARS} stars`}>
+				<IconStar size={26} filled />
+				<strong>{stars}</strong>
+				<span>/ {TOTAL_STARS}</span>
 			</div>
 
 			<div className="title__top">
@@ -72,7 +66,7 @@ export function Title({
 						onToggleMute();
 					}}
 				>
-					{muted ? <IconSoundOff size={21} /> : <IconSound size={21} />}
+					{muted ? <IconSoundOff size={25} weight="fill" /> : <IconSound size={25} weight="fill" />}
 				</button>
 				<button
 					type="button"
@@ -85,7 +79,7 @@ export function Title({
 						onSettings();
 					}}
 				>
-					<IconSettings size={21} />
+					<IconSettings size={27} weight="fill" />
 				</button>
 			</div>
 
@@ -107,8 +101,18 @@ export function Title({
 					className={`title__hint${touched ? " title__hint--hidden" : ""}`}
 					aria-hidden={touched}
 				>
-					<IconHand size={16} />
-					Drag the banner to rip
+					<svg
+						viewBox="0 0 86 45"
+						aria-hidden="true"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="3.5"
+						strokeLinecap="round"
+						strokeLinejoin="round"
+					>
+						<path d="M79 37C46 43 41 17 54 17C70 17 54 53 9 7M9 7L10 24M9 7L26 9" />
+					</svg>
+					Pull to rip!
 				</span>
 			)}
 
@@ -122,10 +126,10 @@ export function Title({
 						onPlay();
 					}}
 				>
-					<IconPlay size={26} />
+					<IconPlay size={32} />
 					{fresh ? "Play" : `Continue ${resume}`}
 				</button>
-				<div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+				<div className="title__modes">
 					<button
 						type="button"
 						className="btn btn--small"
@@ -135,7 +139,7 @@ export function Title({
 							onLevels();
 						}}
 					>
-						<IconGrid size={18} />
+						<IconGrid size={23} weight="fill" />
 						Levels
 					</button>
 					<button
@@ -147,21 +151,11 @@ export function Title({
 							onSandbox();
 						}}
 					>
-						<IconInfinity size={18} />
+						<IconInfinity size={27} />
 						Free play
 					</button>
 				</div>
 			</div>
-
-			<div className="title__foot">
-				<span className="chip chip--gold" aria-label={`${stars} of ${TOTAL_STARS} stars`}>
-					<IconStar size={16} filled />
-					{stars}
-					<span style={{ color: "var(--muted)" }}>/ {TOTAL_STARS}</span>
-				</span>
-			</div>
-
-			<span className="title__ver">v{import.meta.env.VITE_APP_VERSION}</span>
 		</div>
 	);
 }

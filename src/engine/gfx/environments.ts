@@ -8,6 +8,7 @@ export type EnvDef = {
 	id: EnvId;
 	/** index into the backdrop shader */
 	index: number;
+	valley?: boolean;
 	name: string;
 	/** how far behind the cloth the back wall stands (m) */
 	wallZ: number;
@@ -54,8 +55,8 @@ export const ENVS: Record<EnvId, EnvDef> = {
 		name: "The Studio",
 		wallZ: -0.75,
 		cove: 0.42,
-		softness: 0.03,
-		lightDir: n([-0.42, 0.74, 0.62]),
+		softness: 0.038,
+		lightDir: n([-0.74, 0.61, 0.54]),
 		lightCol: mul([1, 0.94, 0.86], 3.1),
 		sky: [0.17, 0.185, 0.23],
 		ground: [0.05, 0.045, 0.045],
@@ -65,7 +66,7 @@ export const ENVS: Record<EnvId, EnvDef> = {
 		exposure: 0.58,
 		bloom: 0.5,
 		vignette: 0.55,
-		grain: 0.03,
+		grain: 0.016,
 		tint: [1, 1, 1],
 		flicker: false,
 		motes: "dust",
@@ -77,7 +78,7 @@ export const ENVS: Record<EnvId, EnvDef> = {
 		name: "Laundry Day",
 		wallZ: -1.7,
 		softness: 0.012,
-		lightDir: n([-0.5, 0.72, 0.5]),
+		lightDir: n([-0.68, 0.72, 0.51]),
 		lightCol: mul([1, 0.93, 0.78], 3.7),
 		sky: [0.4, 0.52, 0.72],
 		ground: [0.13, 0.2, 0.07],
@@ -160,4 +161,19 @@ export const ENVS: Record<EnvId, EnvDef> = {
 		motes: "petals",
 		wind: [0.2, -0.04, 0.25, 0.05],
 	},
+};
+
+/** A high-key outdoor rig for the printed title flag. */
+export const TITLE_ENV: EnvDef = {
+	...ENVS.backyard,
+	valley: true,
+	lightDir: n([-0.44, 0.46, 0.78]),
+	lightCol: [2.45, 2.28, 1.94],
+	sky: [0.34, 0.4, 0.53],
+	ground: [0.15, 0.1, 0.08],
+	tint: [1, 1, 1],
+	exposure: 1,
+	bloom: 0.06,
+	vignette: 0.09,
+	grain: 0.012,
 };
